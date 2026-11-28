@@ -1,0 +1,117 @@
+{
+  "type": "FeatureCollection",
+  "metadata": {
+    "count": 3,
+    "title": "USGS All Earthquakes, Past Day"
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "id": "nc73917715",
+      "properties": {
+        "mag": 1.36,
+        "place": "5 km NW of The Geysers, CA",
+        "time": 1731600000000,
+        "updated": 1731601000000,
+        "tz": null,
+        "url": "https://earthquake.usgs.gov/earthquakes/eventpage/nc73917715",
+        "detail": "https://earthquake.usgs.gov/fdsnws/event/1/query?eventid=nc73917715&format=geojson",
+        "felt": null,
+        "cdi": null,
+        "mmi": null,
+        "alert": null,
+        "status": "automatic",
+        "tsunami": 0,
+        "sig": 29,
+        "net": "nc",
+        "code": "73917715",
+        "ids": ",nc73917715,",
+        "sources": ",nc,",
+        "types": ",nearby-cities,origin,phase-data,",
+        "nst": 12,
+        "dmin": 0.01,
+        "rms": 0.04,
+        "gap": 76.0,
+        "magType": "md",
+        "type": "earthquake",
+        "title": "M 1.4 - 5 km NW of The Geysers, CA"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-122.8098333, 38.8206667, 1.56]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "us7000n8q0",
+      "properties": {
+        "mag": 4.5,
+        "place": "58 km SSE of Nikolski, Alaska",
+        "time": 1731599000000,
+        "updated": 1731602000000,
+        "tz": null,
+        "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us7000n8q0",
+        "detail": "https://earthquake.usgs.gov/fdsnws/event/1/query?eventid=us7000n8q0&format=geojson",
+        "felt": null,
+        "cdi": null,
+        "mmi": null,
+        "alert": null,
+        "status": "reviewed",
+        "tsunami": 0,
+        "sig": 312,
+        "net": "us",
+        "code": "7000n8q0",
+        "ids": ",us7000n8q0,",
+        "sources": ",us,",
+        "types": ",origin,phase-data,",
+        "nst": 54,
+        "dmin": 1.5,
+        "rms": 0.72,
+        "gap": 68.0,
+        "magType": "mww",
+        "type": "earthquake",
+        "title": "M 4.5 - 58 km SSE of Nikolski, Alaska"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-167.8831, 52.5494, 20.0]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "nc73917715",
+      "properties": {
+        "mag": 1.40,
+        "place": "5 km NW of The Geysers, CA",
+        "time": 1731600000000,
+        "updated": 1731605000000,
+        "tz": null,
+        "url": "https://earthquake.usgs.gov/earthquakes/eventpage/nc73917715",
+        "detail": "https://earthquake.usgs.gov/fdsnws/event/1/query?eventid=nc73917715&format=geojson",
+        "felt": 2,
+        "cdi": 1.0,
+        "mmi": null,
+        "alert": null,
+        "status": "reviewed",
+        "tsunami": 0,
+        "sig": 29,
+        "net": "nc",
+        "code": "73917715",
+        "ids": ",nc73917715,",
+        "sources": ",nc,",
+        "types": ",nearby-cities,origin,phase-data,",
+        "nst": 14,
+        "dmin": 0.01,
+        "rms": 0.04,
+        "gap": 76.0,
+        "magType": "md",
+        "type": "earthquake",
+        "title": "M 1.4 - 5 km NW of The Geysers, CA"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-122.8098333, 38.8206667, 1.56]
+      }
+    }
+  ]
+}

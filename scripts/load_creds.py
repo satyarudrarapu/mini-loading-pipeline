@@ -1,3 +1,9 @@
+"""
+Loads temporary AWS credentials from the AWS CLI's SSO session cache
+and injects them into the current process's environment variables so
+that boto3 can find them.
+"""
+
 from __future__ import annotations
 
 import json
@@ -7,13 +13,15 @@ import sys
 
 AWS_CLI = r"C:\Users\savenlaptop-45\AppData\Local\Programs\Amazon\AWSCLIV2\aws.exe"
 
-LAMBDA_FUNCTION = "mini-loading-pipeline-ingest"
 REGION = "ap-southeast-2"
 
 
 def load(profile: str = "default") -> None:
+    """
+    Export AWS credentials from the CLI session into os.environ.
+    """
     if os.environ.get("AWS_ACCESS_KEY_ID"):
-        return
+        return  # already loaded for this session
 
     result = subprocess.run(
         [
@@ -41,7 +49,14 @@ def load(profile: str = "default") -> None:
             key, _, value = line.partition("=")
             os.environ[key.strip()] = value.strip()
 
+
 def load_config() -> None:
+    """
+    Read deployed infrastructure config and inject into os.environ so that
+    settings.py picks up queue URLs, ECS config, and bucket names locally.
+    This reads from the ECS sort task definition and the ECS ingest task
+    definition.Must be called AFTER load() so boto3 can authenticate.
+    """
     import importlib
     import boto3
 
@@ -56,6 +71,7 @@ def load_config() -> None:
     try:
         ecs = boto3.Session(region_name=region).client("ecs")
 
+        # Read ingest task definition for subnet, sg, bucket
         ingest_family = "mini-loading-pipeline-ingest-task"
         td = ecs.describe_task_definition(taskDefinition=ingest_family)
         tdef = td["taskDefinition"]
@@ -64,13 +80,14 @@ def load_config() -> None:
             for c in tdef.get("containerDefinitions", [])
             for e in c.get("environment", [])
         }
-        _set("PIPELINE_BUCKET", env_map.get("PIPELINE_BUCKET", ""))
-        _set("ECS_CLUSTER_NAME", "mini-loading-pipeline-cluster")
-        _set("ECS_INGEST_TASK_DEF", f"{ingest_family}:{tdef['revision']}")
+        _set("PIPELINE_BUCKET",           env_map.get("PIPELINE_BUCKET", ""))
+        _set("ECS_CLUSTER_NAME",          "mini-loading-pipeline-cluster")
+        _set("ECS_INGEST_TASK_DEF",       f"{ingest_family}:{tdef['revision']}")
         _set("ECS_INGEST_CONTAINER_NAME", tdef["containerDefinitions"][0]["name"])
-        _set("ECS_TASK_ROLE_ARN", tdef.get("taskRoleArn", ""))
-        _set("ECS_EXECUTION_ROLE_ARN", tdef.get("executionRoleArn", ""))
+        _set("ECS_TASK_ROLE_ARN",         tdef.get("taskRoleArn", ""))
+        _set("ECS_EXECUTION_ROLE_ARN",    tdef.get("executionRoleArn", ""))
 
+        # Read VPC config from EventBridge Scheduler target
         scheduler = boto3.Session(region_name=region).client("scheduler")
         try:
             sched = scheduler.get_schedule(
@@ -90,8 +107,9 @@ def load_config() -> None:
                 _set("ECS_SECURITY_GROUP_ID", sgs[0])
             _set("EVENTBRIDGE_ROLE_ARN", sched["Target"].get("RoleArn", ""))
         except Exception:
-            pass   
+            pass   # schedule may not exist yet during first deploy
 
+        # Read sort task definition for queue URLs
         sort_family = "mini-loading-pipeline-sort-task"
         try:
             sd = ecs.describe_task_definition(taskDefinition=sort_family)
@@ -101,14 +119,15 @@ def load_config() -> None:
                 for c in sdef.get("containerDefinitions", [])
                 for e in c.get("environment", [])
             }
-            _set("SQS_SORT_QUEUE_URL", sort_env.get("SQS_SORT_QUEUE_URL", ""))
-            _set("SQS_LOAD_QUEUE_URL", sort_env.get("SQS_LOAD_QUEUE_URL", ""))
-            _set("ECS_SORT_TASK_DEF",  f"{sort_family}:{sdef['revision']}")
+            _set("SQS_SORT_QUEUE_URL",     sort_env.get("SQS_SORT_QUEUE_URL", ""))
+            _set("SQS_LOAD_QUEUE_URL",     sort_env.get("SQS_LOAD_QUEUE_URL", ""))
+            _set("ECS_SORT_TASK_DEF",      f"{sort_family}:{sdef['revision']}")
             _set("ECS_SORT_CONTAINER_NAME",
                  sdef["containerDefinitions"][0]["name"])
         except Exception:
-            pass 
+            pass   # sort task may not exist yet
 
+        # Read sort DLQ from SQS queue attributes
         if os.environ.get("SQS_SORT_QUEUE_URL"):
             try:
                 sqs = boto3.Session(region_name=region).client("sqs")
@@ -119,7 +138,7 @@ def load_config() -> None:
                 rdp = qa["Attributes"].get("RedrivePolicy", "{}")
                 dlq_arn = json.loads(rdp).get("deadLetterTargetArn", "")
                 if dlq_arn:
-                    parts   = dlq_arn.split(":")
+                    parts = dlq_arn.split(":")
                     dlq_url = (
                         f"https://sqs.{region}.amazonaws.com"
                         f"/{parts[-2]}/{parts[-1]}"

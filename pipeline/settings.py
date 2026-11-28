@@ -7,8 +7,8 @@ BUCKET: str = os.environ.get(
 )
 
 # S3 key prefixes — raw landing zone.
-PREFIX_RAW_ALL_DAY: str = "raw/usgs/all_day"   
-PREFIX_RAW_HISTORY: str = "raw/usgs/history"   
+PREFIX_RAW_ALL_DAY: str = "raw/usgs/all_day"
+PREFIX_RAW_HISTORY: str = "raw/usgs/history"
 
 # S3 key prefix — sorted zone
 PREFIX_SORTED: str = "sorted"
@@ -47,7 +47,7 @@ ECS_INGEST_TASK_DEF: str = os.environ.get(
     "mini-loading-pipeline-ingest-task",
 )
 
-# Container name inside the task definition.
+# Container name inside the ingest task definition.
 ECS_INGEST_CONTAINER_NAME: str = os.environ.get(
     "ECS_INGEST_CONTAINER_NAME",
     "ingest-worker",
@@ -74,16 +74,7 @@ ECR_INGEST_REPO_URI: str = os.environ.get(
     f"{AWS_ACCOUNT_ID}.dkr.ecr.{AWS_REGION}.amazonaws.com/mini-loading-pipeline-ingest",
 )
 
-# ---------------------------------------------------------------------------
-# Lambda — NOT used for ingest (senior's change: EventBridge → ECS directly).
-# Lambda is reserved for Milestone 4 (EMR triggering from load queue).
-# ---------------------------------------------------------------------------
-
-LAMBDA_LOAD_TRIGGER_ARN: str = os.environ.get(
-    "LAMBDA_LOAD_TRIGGER_ARN",
-    "",   # filled in Milestone 4
-)
-
+# Sort stage
 
 # Sort queue receives one message per raw S3 object (F3).
 SQS_SORT_QUEUE_URL: str = os.environ.get("SQS_SORT_QUEUE_URL", "")
@@ -91,7 +82,7 @@ SQS_SORT_QUEUE_URL: str = os.environ.get("SQS_SORT_QUEUE_URL", "")
 # Sort DLQ receives messages that failed 5 times in the sort queue (F5).
 SQS_SORT_DLQ_URL: str = os.environ.get("SQS_SORT_DLQ_URL", "")
 
-# Load queue — receives one message per sorted object (F6).
+# Load queue receives one message per sorted object (F6).
 SQS_LOAD_QUEUE_URL: str = os.environ.get("SQS_LOAD_QUEUE_URL", "")
 
 # ECS task definition for the sort worker container.
@@ -106,5 +97,24 @@ ECS_SORT_CONTAINER_NAME: str = os.environ.get(
     "sort-worker",
 )
 
-EMR_APPLICATION_ID: str = os.environ.get("EMR_APPLICATION_ID", "")
-EMR_EXECUTION_ROLE_ARN: str = os.environ.get("EMR_EXECUTION_ROLE_ARN", "")
+
+# Load stage 
+
+# Name of the AWS Secrets Manager secret that holds Snowflake credentials.
+# Secret JSON keys: account, user, private_key, database, warehouse, role, schema
+SNOWFLAKE_SECRET_NAME: str = os.environ.get(
+    "SNOWFLAKE_SECRET_NAME",
+    "mini-loading-pipeline/snowflake",
+)
+
+# Snowflake database name.
+SNOWFLAKE_DATABASE: str = os.environ.get("SNOWFLAKE_DATABASE", "USGS")
+
+# Snowflake schema name.
+SNOWFLAKE_SCHEMA: str = os.environ.get("SNOWFLAKE_SCHEMA", "usgs")
+
+# Snowflake warehouse (X-Small, auto-suspend 60s).
+SNOWFLAKE_WAREHOUSE: str = os.environ.get("SNOWFLAKE_WAREHOUSE", "COMPUTE_WH")
+
+# Snowflake target table for earthquake data.
+SNOWFLAKE_TABLE: str = os.environ.get("SNOWFLAKE_TABLE", "earthquakes")
