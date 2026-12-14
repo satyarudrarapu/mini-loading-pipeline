@@ -10,6 +10,9 @@ terraform {
 }
 
 provider "aws" {
-  region  = var.aws_region
-  profile = "default"
+  region = var.aws_region
+  # Credentials come from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY /
+  # AWS_SESSION_TOKEN environment variables exported before running terraform.
+  # Do not set profile here — it conflicts with env-var credentials on the
+  # new AWS experience where tokens are short-lived STS sessions.
 }
