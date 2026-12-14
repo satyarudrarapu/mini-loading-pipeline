@@ -1,15 +1,16 @@
 # Runtime dependencies
-boto3==1.38.28
-requests==2.32.3
-pydantic==2.10.6
+# Python 3.14 required (https://www.python.org/downloads/)
+boto3==1.44.23
+requests==2.34.2
+pydantic==2.14.4
 
 # Milestone 4 — local PySpark load (senior's change: no EMR)
 # Requires Java 25 (https://adoptium.net/) and HADOOP_HOME set to C:\hadoop
 pyspark==4.3.0
-snowflake-connector-python[pandas]==3.10.1
+snowflake-connector-python[pandas]==5.4.0
 pandas>=2.0,<3
-pyarrow>=14.0
+pyarrow==26.0.1
 
 # Test dependencies
-pytest==8.3.5
-pytest-mock==3.14.0
+pytest==9.2.0
+pytest-mock==3.17.0
