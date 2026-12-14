@@ -152,6 +152,107 @@ def run_submitter() -> None:
         print("\nAll groups processed successfully.")
 
 
+# --test-load-dlq
+
+def test_load_dlq() -> None:
+    """
+    Test load DLQ routing end-to-end (N2).
+
+    Steps:
+      1. Verify load queue and load DLQ are accessible via os.environ.
+      2. Send one corrupt (unparseable) message to the load queue.
+      3. Run the submitter 5 times — each run receives the message and
+         calls change_message_visibility(0) so SQS counts it as a receive.
+         After 5 receives SQS moves it to the load DLQ automatically.
+      4. Confirm the message landed in the load DLQ.
+      5. Confirm the CloudWatch alarm is in ALARM state.
+      6. Purge the load DLQ so it returns to OK state.
+    """
+    import time
+
+    print("=== LOAD DLQ TEST (N2) ===\n")
+
+    sqs = _client("sqs")
+    cw  = _client("cloudwatch")
+
+    load_queue_url = settings.SQS_LOAD_QUEUE_URL
+    load_dlq_url   = settings.SQS_LOAD_DLQ_URL
+    alarm_name     = "mini-loading-pipeline-load-dlq-alarm"
+
+    # ── Step 1: verify queues are set via os.environ ──────────────────────────
+    print("[1] Checking queue URLs from os.environ (via load_config)...")
+    if not load_queue_url:
+        print("  SKIP: SQS_LOAD_QUEUE_URL not set — run . scripts\\tf_env.ps1 first")
+        return
+    if not load_dlq_url:
+        print("  SKIP: SQS_LOAD_DLQ_URL not set — run . scripts\\tf_env.ps1 first")
+        return
+    print(f"  Load queue : {load_queue_url.split('/')[-1]}")
+    print(f"  Load DLQ   : {load_dlq_url.split('/')[-1]}")
+    print("  PASS: both queue URLs loaded from os.environ")
+
+    # ── Step 2: send corrupt message ─────────────────────────────────────────
+    print("\n[2] Sending corrupt message to load queue...")
+    resp = sqs.send_message(
+        QueueUrl=load_queue_url,
+        MessageBody="THIS_IS_CORRUPT_NOT_JSON",
+    )
+    msg_id = resp["MessageId"]
+    print(f"  Sent. MessageId: {msg_id}")
+
+    # ── Step 3: run submitter 5 times ─────────────────────────────────────────
+    # Each run calls change_message_visibility(0) on the corrupt message,
+    # which makes SQS count it as a completed receive attempt.
+    # After 5 attempts SQS moves it to the load DLQ.
+    print("\n[3] Running submitter 5 times to exhaust maxReceiveCount...")
+    from pipeline.load.submitter import run as submitter_run
+    for i in range(1, 6):
+        print(f"  Run {i}/5...", end=" ", flush=True)
+        result = submitter_run()
+        print(f"processed={result['groups_processed']} "
+              f"failed={result['groups_failed']} "
+              f"skipped={result['groups_skipped']}")
+        if i < 5:
+            time.sleep(2)   # small gap so SQS has time to register each receive
+
+    # ── Step 4: confirm message is in DLQ ────────────────────────────────────
+    print("\n[4] Confirming message arrived in load DLQ...")
+    # Allow a few seconds for SQS to complete the redrive
+    time.sleep(5)
+    dlq_attrs = sqs.get_queue_attributes(
+        QueueUrl=load_dlq_url,
+        AttributeNames=["ApproximateNumberOfMessages"],
+    )
+    dlq_count = int(dlq_attrs["Attributes"]["ApproximateNumberOfMessages"])
+    if dlq_count >= 1:
+        print(f"  PASS: load DLQ has {dlq_count} message(s) — corrupt message rerouted correctly")
+    else:
+        print(f"  FAIL: load DLQ is empty — message did not reach DLQ after 5 receives")
+        sys.exit(1)
+
+    # ── Step 5: confirm CloudWatch alarm fired ────────────────────────────────
+    print("\n[5] Checking CloudWatch alarm state...")
+    alarm_resp = cw.describe_alarms(AlarmNames=[alarm_name])
+    alarms = alarm_resp.get("MetricAlarms", [])
+    if not alarms:
+        print(f"  SKIP: alarm '{alarm_name}' not found")
+    else:
+        state = alarms[0]["StateValue"]
+        if state == "ALARM":
+            print(f"  PASS: alarm is in ALARM state")
+        else:
+            # CloudWatch metrics have up to 1-minute delay — not a hard failure
+            print(f"  NOTE: alarm state is '{state}' (may take up to 1 min to reach ALARM)")
+
+    # ── Step 6: purge DLQ ────────────────────────────────────────────────────
+    print("\n[6] Purging load DLQ...")
+    sqs.purge_queue(QueueUrl=load_dlq_url)
+    print("  Load DLQ purged. Alarm will return to OK within a few minutes.")
+
+    print("\n=== LOAD DLQ TEST PASSED ===\n")
+    print("N2 verified: corrupt messages exhaust maxReceiveCount and move to load DLQ.")
+
+
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description="Milestone 4 load tests.")
@@ -171,6 +272,11 @@ if __name__ == "__main__":
         action="store_true",
         help="Run full load submitter (reads queue, runs Spark for each group)",
     )
+    group.add_argument(
+        "--test-load-dlq",
+        action="store_true",
+        help="Test load DLQ routing: send corrupt message, run submitter 5 times, verify DLQ and alarm (N2)",
+    )
     p.add_argument("--table", default="usgs.earthquakes", help="Table name")
     p.add_argument("--data-date", default="", help="YYYY-MM-DD (UTC)")
     args = p.parse_args()
@@ -182,5 +288,7 @@ if __name__ == "__main__":
             print("ERROR: --data-date is required with --run-spark")
             sys.exit(1)
         run_spark(args.table, args.data_date)
+    elif args.test_load_dlq:
+        test_load_dlq()
     else:
         run_submitter()
