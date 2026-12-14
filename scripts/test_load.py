@@ -240,23 +240,26 @@ def test_load_dlq() -> None:
         if i < 5:
             time.sleep(1)   # small pause between receives 1-4
 
-    # Wait for SQS to complete the redrive after receive 5
-    print("  Waiting 5 seconds for SQS to complete redrive...")
-    time.sleep(5)
+    print("  Done. Waiting for SQS to complete redrive after receive 5...")
 
     # ── Step 4: confirm message is in DLQ ────────────────────────────────────
+    # SQS moves the message to the DLQ after the 5th receive's visibility
+    # timeout expires. We poll for up to 30 seconds to allow for SQS lag.
     print("\n[4] Confirming message arrived in load DLQ...")
-    # Allow a few seconds for SQS to complete the redrive
-    time.sleep(5)
-    dlq_attrs = sqs.get_queue_attributes(
-        QueueUrl=load_dlq_url,
-        AttributeNames=["ApproximateNumberOfMessages"],
-    )
-    dlq_count = int(dlq_attrs["Attributes"]["ApproximateNumberOfMessages"])
-    if dlq_count >= 1:
-        print(f"  PASS: load DLQ has {dlq_count} message(s) — corrupt message rerouted correctly")
+    dlq_count = 0
+    for attempt in range(1, 13):   # up to 12 attempts × 5s = 60s max wait
+        time.sleep(5)
+        dlq_attrs = sqs.get_queue_attributes(
+            QueueUrl=load_dlq_url,
+            AttributeNames=["ApproximateNumberOfMessages"],
+        )
+        dlq_count = int(dlq_attrs["Attributes"]["ApproximateNumberOfMessages"])
+        if dlq_count >= 1:
+            print(f"  PASS: load DLQ has {dlq_count} message(s) — corrupt message rerouted correctly (took ~{attempt * 5}s)")
+            break
+        print(f"  Waiting for SQS redrive... ({attempt * 5}s elapsed, DLQ still empty)")
     else:
-        print(f"  FAIL: load DLQ is empty — message did not reach DLQ after 5 receives")
+        print("  FAIL: load DLQ is empty after 60 seconds — message did not reach DLQ")
         sys.exit(1)
 
     # ── Step 5: confirm CloudWatch alarm fired ────────────────────────────────
