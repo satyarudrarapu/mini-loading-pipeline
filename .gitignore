@@ -25,3 +25,13 @@ dist/
 
 # Documentation folder — kept locally, not committed
 docs/
+
+# Terraform — state files contain resource IDs and must never be committed
+**/.terraform/
+**/*.tfstate
+**/*.tfstate.backup
+
+# Temp/scratch files
+*.txt
+audit.py
+del_lambda_log.py

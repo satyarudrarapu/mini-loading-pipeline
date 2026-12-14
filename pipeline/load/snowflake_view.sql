@@ -1,14 +1,3 @@
--- Run these statements in Snowflake:
---   Snowflake Console → Worksheets → paste and run
---
--- Requirements from the project document (F9):
---   - View usgs.earthquakes_latest keeps one row per event id
---   - The row with the latest `updated` timestamp
---   - Converts epoch milliseconds to TIMESTAMP_NTZ in UTC
---   - count(*) = count(distinct id) in the view (test)
---
--- Use an X-Small warehouse with auto-suspend 60 seconds.
-
 -- Step 1: Create database and schema
 
 CREATE DATABASE IF NOT EXISTS usgs;
@@ -19,8 +8,6 @@ CREATE SCHEMA IF NOT EXISTS usgs.usgs;
 -- This table stores ALL rows loaded by the Spark job.
 -- The same event id may appear multiple times (once per data_date)
 -- because the 24-hour live feed overlaps between pulls.
--- Deduplication happens in the view below (F9, N4).
--- Vendor fields and units are kept exactly as delivered (N4).
 
 CREATE TABLE IF NOT EXISTS usgs.usgs.earthquakes (
 
@@ -65,7 +52,7 @@ CREATE TABLE IF NOT EXISTS usgs.usgs.earthquakes (
     data_date   DATE,
 
     -- Metadata column added by Spark job (F8)
-    __metadata__    VARIANT  -- {"source_path":..., "load_time":..., "data_date":...}
+    __metadata__    VARIANT 
 
 );
 
@@ -147,20 +134,15 @@ FROM ranked
 WHERE _rn = 1;  -- keep only the latest revision per event id
 
 
--- -------------------------------------------------------
 -- Step 4: Verify the view (F9 test)
--- -------------------------------------------------------
--- Run this after loading data. Expected: both counts are equal.
 
 -- SELECT
 --     COUNT(*)           AS total_rows,
 --     COUNT(DISTINCT id) AS distinct_ids
 -- FROM usgs.usgs.earthquakes_latest;
 
--- -------------------------------------------------------
 -- Step 5: Set up the warehouse (project rules)
--- -------------------------------------------------------
--- Use X-Small warehouse, auto-suspend 60 seconds (project rule).
+
 
 -- CREATE WAREHOUSE IF NOT EXISTS COMPUTE_WH
 --     WAREHOUSE_SIZE = 'X-SMALL'
