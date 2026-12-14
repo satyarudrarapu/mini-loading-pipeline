@@ -1,5 +1,5 @@
 # ─── SQS Queues ───────────────────────────────────────────────────────────────
-# Five queues total:
+# Four queues total:
 #   sort-dlq  — dead-letter queue for the sort queue (after 5 failed receives)
 #   sort      — receives one message per raw S3 object (F3)
 #   load-dlq  — dead-letter queue for the load queue (after 5 failed receives)
