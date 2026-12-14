@@ -147,26 +147,6 @@ def load_config() -> None:
             except Exception:
                 pass
 
-        # Read load DLQ from load queue redrive policy
-        if os.environ.get("SQS_LOAD_QUEUE_URL"):
-            try:
-                sqs = boto3.Session(region_name=region).client("sqs")
-                qa = sqs.get_queue_attributes(
-                    QueueUrl=os.environ["SQS_LOAD_QUEUE_URL"],
-                    AttributeNames=["RedrivePolicy"],
-                )
-                rdp = qa["Attributes"].get("RedrivePolicy", "{}")
-                dlq_arn = json.loads(rdp).get("deadLetterTargetArn", "")
-                if dlq_arn:
-                    parts = dlq_arn.split(":")
-                    dlq_url = (
-                        f"https://sqs.{region}.amazonaws.com"
-                        f"/{parts[-2]}/{parts[-1]}"
-                    )
-                    _set("SQS_LOAD_DLQ_URL", dlq_url)
-            except Exception:
-                pass
-
     except Exception as e:
         print(f"Warning: could not load config from ECS: {e}", file=sys.stderr)
         return

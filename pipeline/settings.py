@@ -77,28 +77,16 @@ ECR_INGEST_REPO_URI: str = os.environ.get(
 # Sort stage
 
 # Sort queue receives one message per raw S3 object (F3).
-SQS_SORT_QUEUE_URL: str = os.environ.get(
-    "SQS_SORT_QUEUE_URL",
-    f"https://sqs.ap-southeast-2.amazonaws.com/106217160836/mini-loading-pipeline-sort",
-)
+SQS_SORT_QUEUE_URL: str = os.environ.get("SQS_SORT_QUEUE_URL", "")
 
 # Sort DLQ receives messages that failed 5 times in the sort queue (F5).
-SQS_SORT_DLQ_URL: str = os.environ.get(
-    "SQS_SORT_DLQ_URL",
-    f"https://sqs.ap-southeast-2.amazonaws.com/106217160836/mini-loading-pipeline-sort-dlq",
-)
+SQS_SORT_DLQ_URL: str = os.environ.get("SQS_SORT_DLQ_URL", "")
 
 # Load queue receives one message per sorted object (F6).
-SQS_LOAD_QUEUE_URL: str = os.environ.get(
-    "SQS_LOAD_QUEUE_URL",
-    f"https://sqs.ap-southeast-2.amazonaws.com/106217160836/mini-loading-pipeline-load",
-)
+SQS_LOAD_QUEUE_URL: str = os.environ.get("SQS_LOAD_QUEUE_URL", "")
 
 # Load DLQ receives messages that failed 5 times in the load queue.
-SQS_LOAD_DLQ_URL: str = os.environ.get(
-    "SQS_LOAD_DLQ_URL",
-    f"https://sqs.ap-southeast-2.amazonaws.com/106217160836/mini-loading-pipeline-load-dlq",
-)
+SQS_LOAD_DLQ_URL: str = os.environ.get("SQS_LOAD_DLQ_URL", "")
 
 # ECS task definition for the sort worker container.
 ECS_SORT_TASK_DEF: str = os.environ.get(

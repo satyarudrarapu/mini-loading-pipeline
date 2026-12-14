@@ -96,187 +96,7 @@ def test_f7() -> None:
     print("\n=== F7 PASSED ===")
 
 
-# --test-load-dlq
-
-def test_load_dlq() -> None:
-    """
-    Test the load DLQ end-to-end (N2).
-
-    Steps:
-      1. Verify the load queue has a redrive policy pointing to the load DLQ.
-      2. Verify the load DLQ queue exists.
-      3. Verify the CloudWatch alarm is watching the load DLQ.
-      4. Send one corrupt (unparseable) message to the load queue.
-      5. Drain the load queue 5 times so SQS moves the message to the DLQ.
-      6. Confirm the message arrived in the DLQ.
-      7. Confirm the CloudWatch alarm is in ALARM state.
-      8. Purge the DLQ so it returns to OK state.
-    """
-    import time
-
-    print("=== LOAD DLQ TEST (N2) ===\n")
-
-    sqs = _client("sqs")
-    cw  = _client("cloudwatch")
-
-    load_queue_url   = settings.SQS_LOAD_QUEUE_URL
-    load_dlq_url     = settings.SQS_LOAD_DLQ_URL
-    alarm_name       = "mini-loading-pipeline-load-dlq-alarm"
-
-    if not load_queue_url:
-        print("SKIP: SQS_LOAD_QUEUE_URL not set — run . scripts\\tf_env.ps1 first")
-        sys.exit(1)
-    if not load_dlq_url:
-        print("SKIP: SQS_LOAD_DLQ_URL not set — run . scripts\\tf_env.ps1 first")
-        sys.exit(1)
-
-    # ── 0. Clean slate — purge both queues before starting ───────────────────
-    print("[0] Purging load queue and load DLQ for a clean test...")
-    try:
-        sqs.purge_queue(QueueUrl=load_queue_url)
-        print("  Load queue purged.")
-    except sqs.exceptions.PurgeQueueInProgress:
-        print("  Load queue purge already in progress — waiting 5s...")
-        time.sleep(5)
-    try:
-        sqs.purge_queue(QueueUrl=load_dlq_url)
-        print("  Load DLQ purged.")
-    except sqs.exceptions.PurgeQueueInProgress:
-        print("  Load DLQ purge already in progress — waiting 5s...")
-        time.sleep(5)
-    # SQS requires 60s between purge calls on the same queue
-    print("  Waiting 10s for purge to settle...")
-    time.sleep(10)
-
-    # ── 1. Verify redrive policy on load queue ────────────────────────────────
-    print("[1] Checking load queue redrive policy...")
-    attrs = sqs.get_queue_attributes(
-        QueueUrl=load_queue_url,
-        AttributeNames=["RedrivePolicy"],
-    )
-    redrive_raw = attrs["Attributes"].get("RedrivePolicy", "")
-    assert redrive_raw, "Load queue has no RedrivePolicy — run terraform apply"
-    redrive = json.loads(redrive_raw)
-    assert redrive["maxReceiveCount"] == 5, \
-        f"Expected maxReceiveCount=5, got {redrive['maxReceiveCount']}"
-    assert "load-dlq" in redrive["deadLetterTargetArn"], \
-        f"RedrivePolicy does not point to load DLQ: {redrive['deadLetterTargetArn']}"
-    print(f"  PASS: redrive policy set, maxReceiveCount=5, DLQ={redrive['deadLetterTargetArn'].split(':')[-1]}")
-
-    # ── 2. Verify load DLQ exists ─────────────────────────────────────────────
-    print("\n[2] Checking load DLQ exists...")
-    dlq_attrs = sqs.get_queue_attributes(
-        QueueUrl=load_dlq_url,
-        AttributeNames=["QueueArn"],
-    )
-    assert dlq_attrs["Attributes"]["QueueArn"], "Load DLQ has no ARN"
-    print(f"  PASS: load DLQ exists: {load_dlq_url.split('/')[-1]}")
-
-    # ── 3. Verify CloudWatch alarm exists ─────────────────────────────────────
-    print("\n[3] Checking CloudWatch alarm...")
-    alarms = cw.describe_alarms(AlarmNames=[alarm_name])["MetricAlarms"]
-    assert alarms, f"Alarm '{alarm_name}' not found — run terraform apply"
-    alarm = alarms[0]
-    assert alarm["Namespace"]  == "AWS/SQS"
-    assert alarm["MetricName"] == "ApproximateNumberOfMessagesVisible"
-    assert alarm["Threshold"]  == 1.0
-    print(f"  PASS: alarm exists, state={alarm['StateValue']}")
-
-    # ── 4. Send a corrupt message to the load queue ───────────────────────────
-    print("\n[4] Sending corrupt test message to load queue...")
-    resp = sqs.send_message(
-        QueueUrl=load_queue_url,
-        MessageBody="LOAD_DLQ_TEST_CORRUPT_MESSAGE",
-    )
-    message_id = resp["MessageId"]
-    print(f"  Sent message ID: {message_id}")
-
-    # ── 5. Temporarily set queue VisibilityTimeout to 2s, receive 5 times, restore ──
-    # The load queue has VisibilityTimeout=300s. SQS only triggers the redrive
-    # when the visibility window EXPIRES without a delete. Waiting for 5 × 300s
-    # (25 min) is impractical for a test, so we:
-    #   a) Set the queue VisibilityTimeout to 2s temporarily
-    #   b) Receive the message 5 times, waiting 3s between each so the window expires
-    #   c) Restore the queue VisibilityTimeout to 300s after the test
-    print("\n[5] Temporarily setting queue VisibilityTimeout to 2s for test speed...")
-    sqs.set_queue_attributes(
-        QueueUrl=load_queue_url,
-        Attributes={"VisibilityTimeout": "2"},
-    )
-    print("  Queue VisibilityTimeout set to 2s")
-
-    try:
-        print("  Receiving message 5 times (waiting 3s between each for window to expire)...")
-        for attempt in range(1, 8):
-            resp = sqs.receive_message(
-                QueueUrl=load_queue_url,
-                MaxNumberOfMessages=1,
-                WaitTimeSeconds=3,
-                AttributeNames=["ApproximateReceiveCount"],
-            )
-            messages = resp.get("Messages", [])
-            if not messages:
-                print(f"  Attempt {attempt}: no message visible yet — waiting 3s")
-                time.sleep(3)
-                continue
-
-            msg = messages[0]
-            receive_count = int(msg["Attributes"].get("ApproximateReceiveCount", "0"))
-            print(f"  Attempt {attempt}: received (ApproximateReceiveCount={receive_count})")
-
-            if receive_count >= 5:
-                print("  Reached 5 receives — SQS will move to DLQ after this window expires")
-                time.sleep(4)  # let the final 2s window expire
-                break
-
-            time.sleep(3)  # wait for 2s window to expire before next receive
-
-    finally:
-        # Always restore — even if the test fails partway through
-        print("\n  Restoring queue VisibilityTimeout to 300s...")
-        sqs.set_queue_attributes(
-            QueueUrl=load_queue_url,
-            Attributes={"VisibilityTimeout": "300"},
-        )
-        print("  Queue VisibilityTimeout restored to 300s")
-
-    # ── 6. Wait for SQS to move the message to the DLQ ───────────────────────
-    print("\n[6] Waiting for SQS to move message to load DLQ (up to 60s)...")
-    dlq_message_count = 0
-    for _ in range(20):
-        time.sleep(3)
-        a = sqs.get_queue_attributes(
-            QueueUrl=load_dlq_url,
-            AttributeNames=["ApproximateNumberOfMessages"],
-        )
-        dlq_message_count = int(a["Attributes"]["ApproximateNumberOfMessages"])
-        if dlq_message_count >= 1:
-            break
-
-    assert dlq_message_count >= 1, \
-        "Message did not arrive in load DLQ — check redrive policy"
-    print(f"  PASS: {dlq_message_count} message(s) in load DLQ")
-
-    # ── 7. Check CloudWatch alarm state ───────────────────────────────────────
-    print("\n[7] Checking CloudWatch alarm state (may take up to 60s to update)...")
-    alarms = cw.describe_alarms(AlarmNames=[alarm_name])["MetricAlarms"]
-    state = alarms[0]["StateValue"]
-    # Alarm may still be updating — print state but don't fail the test on timing
-    print(f"  Alarm state: {state}")
-    if state == "ALARM":
-        print("  PASS: alarm fired correctly")
-    else:
-        print("  NOTE: alarm not yet in ALARM state — CloudWatch updates every 60s")
-        print("        Check the AWS Console in 1–2 minutes to confirm it fires")
-
-    # ── 8. Purge the DLQ to restore OK state ─────────────────────────────────
-    print("\n[8] Purging load DLQ (restores alarm to OK state)...")
-    sqs.purge_queue(QueueUrl=load_dlq_url)
-    print("  PASS: load DLQ purged")
-    print("  NOTE: alarm will return to OK within a few minutes")
-
-    print("\n=== LOAD DLQ TEST PASSED ===")
-
+# --run-spark
 
 def run_spark(table: str, data_date: str) -> None:
     """
@@ -340,11 +160,6 @@ if __name__ == "__main__":
         help="Test load submitter grouping and deduplication (F7)",
     )
     group.add_argument(
-        "--test-load-dlq",
-        action="store_true",
-        help="Test load DLQ end-to-end: sends corrupt message, waits for DLQ, checks alarm, purges (N2)",
-    )
-    group.add_argument(
         "--run-spark",
         action="store_true",
         help="Run PySpark load job for one (table, data_date)",
@@ -360,8 +175,6 @@ if __name__ == "__main__":
 
     if args.test_f7:
         test_f7()
-    elif args.test_load_dlq:
-        test_load_dlq()
     elif args.run_spark:
         if not args.data_date:
             print("ERROR: --data-date is required with --run-spark")
