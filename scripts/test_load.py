@@ -191,40 +191,54 @@ def test_load_dlq() -> None:
     message_id = resp["MessageId"]
     print(f"  Sent message ID: {message_id}")
 
-    # ── 5. Receive our message 5 times and let visibility expire each time ────
-    # SQS only increments the redrive receive count when the visibility timeout
-    # EXPIRES without a delete — not when we set VisibilityTimeout=0.
-    # We use a 2-second visibility window so each receive expires quickly
-    # and SQS counts it as a genuine failed delivery toward maxReceiveCount=5.
-    print("\n[5] Receiving our message 5 times (letting visibility expire)...")
-    VISIBILITY = 2  # seconds — short enough to cycle fast, long enough for SQS to register
+    # ── 5. Temporarily set queue VisibilityTimeout to 2s, receive 5 times, restore ──
+    # The load queue has VisibilityTimeout=300s. SQS only triggers the redrive
+    # when the visibility window EXPIRES without a delete. Waiting for 5 × 300s
+    # (25 min) is impractical for a test, so we:
+    #   a) Set the queue VisibilityTimeout to 2s temporarily
+    #   b) Receive the message 5 times, waiting 3s between each so the window expires
+    #   c) Restore the queue VisibilityTimeout to 300s after the test
+    print("\n[5] Temporarily setting queue VisibilityTimeout to 2s for test speed...")
+    sqs.set_queue_attributes(
+        QueueUrl=load_queue_url,
+        Attributes={"VisibilityTimeout": "2"},
+    )
+    print("  Queue VisibilityTimeout set to 2s")
 
-    for attempt in range(1, 8):  # up to 7 attempts to allow for empty polls
-        resp = sqs.receive_message(
+    try:
+        print("  Receiving message 5 times (waiting 3s between each for window to expire)...")
+        for attempt in range(1, 8):
+            resp = sqs.receive_message(
+                QueueUrl=load_queue_url,
+                MaxNumberOfMessages=1,
+                WaitTimeSeconds=3,
+                AttributeNames=["ApproximateReceiveCount"],
+            )
+            messages = resp.get("Messages", [])
+            if not messages:
+                print(f"  Attempt {attempt}: no message visible yet — waiting 3s")
+                time.sleep(3)
+                continue
+
+            msg = messages[0]
+            receive_count = int(msg["Attributes"].get("ApproximateReceiveCount", "0"))
+            print(f"  Attempt {attempt}: received (ApproximateReceiveCount={receive_count})")
+
+            if receive_count >= 5:
+                print("  Reached 5 receives — SQS will move to DLQ after this window expires")
+                time.sleep(4)  # let the final 2s window expire
+                break
+
+            time.sleep(3)  # wait for 2s window to expire before next receive
+
+    finally:
+        # Always restore — even if the test fails partway through
+        print("\n  Restoring queue VisibilityTimeout to 300s...")
+        sqs.set_queue_attributes(
             QueueUrl=load_queue_url,
-            MaxNumberOfMessages=1,
-            WaitTimeSeconds=3,
-            AttributeNames=["ApproximateReceiveCount"],
-            VisibilityTimeout=VISIBILITY,  # let it expire — SQS counts this as a failed receive
+            Attributes={"VisibilityTimeout": "300"},
         )
-        messages = resp.get("Messages", [])
-        if not messages:
-            print(f"  Attempt {attempt}: no message visible yet — waiting {VISIBILITY + 1}s")
-            time.sleep(VISIBILITY + 1)
-            continue
-
-        msg = messages[0]
-        receive_count = int(msg["Attributes"].get("ApproximateReceiveCount", "0"))
-        print(f"  Attempt {attempt}: received (ApproximateReceiveCount={receive_count})")
-
-        if receive_count >= 5:
-            print("  Reached 5 receives — waiting for SQS to move to DLQ")
-            # Do NOT delete — let this last one expire too so SQS triggers the redrive
-            time.sleep(VISIBILITY + 2)
-            break
-
-        # Wait for visibility to expire before next receive
-        time.sleep(VISIBILITY + 1)
+        print("  Queue VisibilityTimeout restored to 300s")
 
     # ── 6. Wait for SQS to move the message to the DLQ ───────────────────────
     print("\n[6] Waiting for SQS to move message to load DLQ (up to 60s)...")
