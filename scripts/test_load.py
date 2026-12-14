@@ -161,9 +161,9 @@ def test_load_dlq() -> None:
     Steps:
       1. Verify load queue and load DLQ are accessible via os.environ.
       2. Send one corrupt (unparseable) message to the load queue.
-      3. Receive the message 6 times directly via SQS (receives 1-5 return
-         it immediately with VisibilityTimeout=0; receive 6 leaves it so
-         SQS moves it to the load DLQ once the visibility timeout expires).
+      3. Receive the message 5 times directly via SQS (receives 1-4 return
+         it immediately with VisibilityTimeout=0; receive 5 leaves it so
+         SQS moves it to the load DLQ once the 1s visibility timeout expires).
       4. Confirm the message landed in the load DLQ.
       5. Confirm the CloudWatch alarm is in ALARM state.
       6. Purge the load DLQ so it returns to OK state.
@@ -200,14 +200,14 @@ def test_load_dlq() -> None:
     msg_id = resp["MessageId"]
     print(f"  Sent. MessageId: {msg_id}")
 
-    # ── Step 3: receive the message 6 times without deleting it ──────────────
-    # SQS increments ApproximateReceiveCount each time receive_message returns
-    # the message. maxReceiveCount=5 means after 5 counted receives SQS marks
-    # the message for redrive. A 6th receive attempt triggers the actual move
-    # to the DLQ. We use VisibilityTimeout=1 so the message becomes available
-    # again after 1 second between receives.
-    print("\n[3] Receiving message 6 times to trigger DLQ redrive...")
-    for i in range(1, 7):
+    # ── Step 3: receive the message 5 times without deleting it ──────────────
+    # SQS moves the message to the DLQ after maxReceiveCount=5 receives.
+    # Receives 1-4: call change_message_visibility(0) so it returns instantly.
+    # Receive 5: do NOT touch it — let the 1-second VisibilityTimeout expire
+    # naturally. SQS detects receiveCount=5 >= maxReceiveCount=5 when the
+    # timeout expires and moves it to the DLQ.
+    print("\n[3] Receiving message 5 times to exhaust maxReceiveCount...")
+    for i in range(1, 6):
         received = False
         for _ in range(10):
             resp = sqs.receive_message(
@@ -220,28 +220,28 @@ def test_load_dlq() -> None:
             if msgs:
                 receipt = msgs[0]["ReceiptHandle"]
                 body    = msgs[0]["Body"]
-                if i < 6:
-                    # Receives 1-5: return immediately so next receive can get it
+                if i < 5:
+                    # Receives 1-4: return immediately so next receive can get it
                     sqs.change_message_visibility(
                         QueueUrl=load_queue_url,
                         ReceiptHandle=receipt,
                         VisibilityTimeout=0,
                     )
-                    print(f"  Receive {i}/6: got message '{body[:30]}' — returned to queue")
+                    print(f"  Receive {i}/5: got message '{body[:30]}' — returned to queue")
                 else:
-                    # Receive 6: do NOT return it. SQS sees receiveCount > maxReceiveCount
-                    # and moves it to the DLQ once the VisibilityTimeout expires.
-                    print(f"  Receive {i}/6: got message '{body[:30]}' — leaving for SQS to redrive to DLQ")
+                    # Receive 5: do NOT touch it. SQS will move it to DLQ once
+                    # the 1-second VisibilityTimeout expires.
+                    print(f"  Receive {i}/5: got message '{body[:30]}' — leaving for SQS to redrive")
                 received = True
                 break
         if not received:
-            print(f"  Receive {i}/6: message not visible — may have already moved to DLQ")
+            print(f"  Receive {i}/5: message not visible — may have already moved to DLQ")
             break
-        if i < 6:
-            time.sleep(1)   # small pause between receives
+        if i < 5:
+            time.sleep(1)
 
-    # SQS moves the message to DLQ after the 1s visibility timeout expires.
-    # Wait 15 seconds to be safe — SQS redrive is eventually consistent.
+    # Wait for SQS to complete the redrive. The VisibilityTimeout on receive 5
+    # is 1 second, then SQS needs a moment to process — 15 seconds is enough.
     print("  Waiting 15 seconds for SQS to complete redrive...")
     time.sleep(15)
 
