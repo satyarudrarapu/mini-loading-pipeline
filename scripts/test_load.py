@@ -35,7 +35,7 @@ def test_f7() -> None:
     """
     print("=== F7 TEST (load submitter grouping) ===\n")
 
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import MagicMock
     from pipeline.load.submitter import _group_messages
 
     # Build fake messages
@@ -54,7 +54,9 @@ def test_f7() -> None:
         },
     ]
 
-    groups = _group_messages(fake_messages)
+    # Pass a mock SQS client — no real AWS call needed for valid messages
+    mock_sqs = MagicMock()
+    groups = _group_messages(fake_messages, mock_sqs, "https://mock-queue-url")
 
     print("[1] Verifying message grouping...")
     assert len(groups) == 2, f"Expected 2 groups, got {len(groups)}"

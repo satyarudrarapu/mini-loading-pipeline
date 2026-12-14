@@ -67,7 +67,7 @@ def _drain_load_queue(sqs) -> list[dict]:
     return all_messages
 
 
-def _group_messages(messages: list[dict]) -> dict[tuple, list]:
+def _group_messages(messages: list[dict], sqs, queue_url: str) -> dict[tuple, list]:
     
     groups: dict[tuple, list] = defaultdict(list)
     for msg in messages:
@@ -81,6 +81,20 @@ def _group_messages(messages: list[dict]) -> dict[tuple, list]:
                 "error": str(e),
                 "body_preview": msg["Body"][:200],
             }))
+            # Return the message to the queue immediately with visibility
+            # timeout 0 so SQS counts this as a completed receive attempt.
+            # After maxReceiveCount (5) attempts SQS moves it to the load DLQ.
+            try:
+                sqs.change_message_visibility(
+                    QueueUrl=queue_url,
+                    ReceiptHandle=msg["ReceiptHandle"],
+                    VisibilityTimeout=0,
+                )
+            except Exception as vis_exc:
+                logger.warning(json.dumps({
+                    "event": "load_message_visibility_reset_failed",
+                    "error": str(vis_exc),
+                }))
     return dict(groups)
 
 
@@ -161,7 +175,7 @@ def run() -> dict:
         return {"groups_processed": 0, "groups_skipped": 0, "groups_failed": 0}
 
     # 2. Group by (table, data_date)
-    groups = _group_messages(messages)
+    groups = _group_messages(messages, sqs, settings.SQS_LOAD_QUEUE_URL)
     logger.info(json.dumps({
         "event": "load_groups_identified",
         "group_count": len(groups),
