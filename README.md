@@ -109,6 +109,9 @@ terraform apply
 
 # F8 Spark load (one date)
 .venv\Scripts\python.exe scripts\test_load.py --run-spark --data-date 2026-11-01
+
+# N2 load DLQ routing (sends corrupt message, verifies it reaches load DLQ and alarm fires)
+.venv\Scripts\python.exe scripts\test_load.py --test-load-dlq
 ```
 
 ---
@@ -144,6 +147,29 @@ The job deletes existing rows for that date before inserting (N1 — idempotent)
 
 ```powershell
 .venv\Scripts\python.exe scripts\test_load.py --run-submitter
+```
+
+---
+
+### How to test the load DLQ (N2)
+
+Sends a corrupt message to the load queue, receives it 6 times so SQS
+exhausts `maxReceiveCount=5` and moves it to the load DLQ, then confirms
+the DLQ has the message and the CloudWatch alarm fired.
+
+```powershell
+.venv\Scripts\python.exe scripts\test_load.py --test-load-dlq
+```
+
+Expected output:
+```
+[4] Confirming message arrived in load DLQ...
+  PASS: load DLQ has 1 message(s) — corrupt message rerouted correctly
+[5] Checking CloudWatch alarm state...
+  PASS: alarm is in ALARM state
+[6] Purging load DLQ...
+  Load DLQ purged. Alarm will return to OK within a few minutes.
+=== LOAD DLQ TEST PASSED ===
 ```
 
 ---
@@ -276,7 +302,7 @@ USGS/
 │   ├── run_backfill.py               # Run historical backfill
 │   ├── test_ingest.py                # Test ingest (F1, F2)
 │   ├── test_sort.py                  # Test sort (F3-F6, N3)
-│   ├── test_load.py                  # Test load (F7, F8)
+│   ├── test_load.py                  # Test load (F7, F8, N2 load DLQ)
 │   ├── reconcile.py                  # No-silent-loss check (N3)
 │   └── tf_env.ps1                    # Terraform + AWS session setup
 ├── terraform/                        # All infrastructure as code
@@ -316,7 +342,7 @@ USGS/
 | F9 | Snowflake view: one row per id, epoch → TIMESTAMP_NTZ | `pipeline/load/snowflake_view.sql` |
 | F10 | JSON log: file_ingested, object_sorted, rows_loaded | all three workers |
 | N1 | Idempotent: re-run changes nothing | `spark_job.py` DELETE before insert |
-| N2 | Fail loud: DLQ alarms fire on failure | `terraform/cloudwatch.tf` |
+| N2 | Fail loud: DLQ alarms fire on failure; submitter returns unparseable messages immediately so they reach DLQ | `terraform/cloudwatch.tf`, `pipeline/load/submitter.py` |
 | N3 | No silent loss: reconcile script | `scripts/reconcile.py` |
 | N4 | No transform in load: vendor fields as-is | `pipeline/load/spark_job.py` |
 | N5 | Config not literals: one settings module | `pipeline/settings.py` |
