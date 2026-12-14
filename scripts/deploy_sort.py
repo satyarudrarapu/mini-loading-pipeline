@@ -31,8 +31,9 @@ ECR_IMAGE_URI = (
 )
 LOG_GROUP_SORT = "/ecs/mini-loading-pipeline-sort"
 SORT_QUEUE_NAME  = "mini-loading-pipeline-sort"
-SORT_DLQ_NAME = "mini-loading-pipeline-sort-dlq"
+SORT_DLQ_NAME    = "mini-loading-pipeline-sort-dlq"
 LOAD_QUEUE_NAME  = "mini-loading-pipeline-load"
+LOAD_DLQ_NAME    = "mini-loading-pipeline-load-dlq"
 TASK_DEF_FAMILY  = "mini-loading-pipeline-sort-task"
 
 
@@ -92,7 +93,7 @@ def create_sqs_queues() -> tuple[str, str, str]:
         print(f"  Load queue exists: {load_queue_url}")
     except sqs.exceptions.QueueDoesNotExist:
         # Create load DLQ first
-        load_dlq_name = "mini-loading-pipeline-load-dlq"
+        load_dlq_name = LOAD_DLQ_NAME
         try:
             resp = sqs.get_queue_url(QueueName=load_dlq_name)
             load_dlq_url = resp["QueueUrl"]
@@ -345,7 +346,7 @@ def create_dlq_alarm() -> None:
         ),
         (
             "mini-loading-pipeline-load-dlq-alarm",
-            "mini-loading-pipeline-load-dlq",
+            LOAD_DLQ_NAME,
             "Fires when the load DLQ holds a message (N2 — fail loud). "
             "Check Spark job logs for the failing (table, date) group.",
         ),
