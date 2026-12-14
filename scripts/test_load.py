@@ -208,32 +208,41 @@ def test_load_dlq() -> None:
     print("\n[3] Receiving message 5 times to exhaust maxReceiveCount...")
     for i in range(1, 6):
         received = False
-        for _ in range(10):   # retry up to 10 times per receive attempt
+        for _ in range(10):
             resp = sqs.receive_message(
                 QueueUrl=load_queue_url,
                 MaxNumberOfMessages=1,
-                VisibilityTimeout=1,   # make visible again after 1s
+                VisibilityTimeout=1,
                 WaitTimeSeconds=5,
             )
             msgs = resp.get("Messages", [])
             if msgs:
                 receipt = msgs[0]["ReceiptHandle"]
                 body    = msgs[0]["Body"]
-                # Immediately set visibility to 0 — return to queue right now
-                # so SQS counts this receive and the next attempt can get it
-                sqs.change_message_visibility(
-                    QueueUrl=load_queue_url,
-                    ReceiptHandle=receipt,
-                    VisibilityTimeout=0,
-                )
-                print(f"  Receive {i}/5: got message '{body[:30]}...' — returned to queue immediately")
+                if i < 5:
+                    # Receives 1-4: return immediately so next receive can get it
+                    sqs.change_message_visibility(
+                        QueueUrl=load_queue_url,
+                        ReceiptHandle=receipt,
+                        VisibilityTimeout=0,
+                    )
+                    print(f"  Receive {i}/5: got message '{body[:30]}' — returned to queue")
+                else:
+                    # Receive 5: do NOT return it. Let SQS hold it invisible for
+                    # the 1-second VisibilityTimeout, then SQS sees receiveCount=5
+                    # >= maxReceiveCount=5 and moves it to the DLQ automatically.
+                    print(f"  Receive {i}/5: got message '{body[:30]}' — leaving for SQS to redrive to DLQ")
                 received = True
                 break
         if not received:
-            # Message may already be in DLQ if SQS moved it after receive 5
-            print(f"  Receive {i}/5: message not visible — may have moved to DLQ")
+            print(f"  Receive {i}/5: message not visible — may have already moved to DLQ")
             break
-        time.sleep(1)   # small pause between receives
+        if i < 5:
+            time.sleep(1)   # small pause between receives 1-4
+
+    # Wait for SQS to complete the redrive after receive 5
+    print("  Waiting 5 seconds for SQS to complete redrive...")
+    time.sleep(5)
 
     # ── Step 4: confirm message is in DLQ ────────────────────────────────────
     print("\n[4] Confirming message arrived in load DLQ...")
@@ -266,8 +275,14 @@ def test_load_dlq() -> None:
 
     # ── Step 6: purge DLQ ────────────────────────────────────────────────────
     print("\n[6] Purging load DLQ...")
-    sqs.purge_queue(QueueUrl=load_dlq_url)
-    print("  Load DLQ purged. Alarm will return to OK within a few minutes.")
+    try:
+        sqs.purge_queue(QueueUrl=load_dlq_url)
+        print("  Load DLQ purged. Alarm will return to OK within a few minutes.")
+    except sqs.exceptions.PurgeQueueInProgress:
+        print("  Purge already in progress (60s cooldown). Waiting 65 seconds...")
+        time.sleep(65)
+        sqs.purge_queue(QueueUrl=load_dlq_url)
+        print("  Load DLQ purged. Alarm will return to OK within a few minutes.")
 
     print("\n=== LOAD DLQ TEST PASSED ===\n")
     print("N2 verified: corrupt messages exhaust maxReceiveCount and move to load DLQ.")
