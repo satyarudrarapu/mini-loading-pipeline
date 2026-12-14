@@ -127,7 +127,7 @@ def load_config() -> None:
         except Exception:
             pass   # sort task may not exist yet
 
-        # Read sort DLQ from SQS queue attributes
+        # Read sort DLQ from sort queue redrive policy
         if os.environ.get("SQS_SORT_QUEUE_URL"):
             try:
                 sqs = boto3.Session(region_name=region).client("sqs")
@@ -144,6 +144,26 @@ def load_config() -> None:
                         f"/{parts[-2]}/{parts[-1]}"
                     )
                     _set("SQS_SORT_DLQ_URL", dlq_url)
+            except Exception:
+                pass
+
+        # Read load DLQ from load queue redrive policy
+        if os.environ.get("SQS_LOAD_QUEUE_URL"):
+            try:
+                sqs = boto3.Session(region_name=region).client("sqs")
+                qa = sqs.get_queue_attributes(
+                    QueueUrl=os.environ["SQS_LOAD_QUEUE_URL"],
+                    AttributeNames=["RedrivePolicy"],
+                )
+                rdp = qa["Attributes"].get("RedrivePolicy", "{}")
+                dlq_arn = json.loads(rdp).get("deadLetterTargetArn", "")
+                if dlq_arn:
+                    parts = dlq_arn.split(":")
+                    dlq_url = (
+                        f"https://sqs.{region}.amazonaws.com"
+                        f"/{parts[-2]}/{parts[-1]}"
+                    )
+                    _set("SQS_LOAD_DLQ_URL", dlq_url)
             except Exception:
                 pass
 

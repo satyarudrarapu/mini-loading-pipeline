@@ -31,8 +31,3 @@ docs/
 **/*.tfstate
 **/*.tfstate.backup
 **/.terraform.lock.hcl
-
-# Temp/scratch files
-*.txt
-audit.py
-del_lambda_log.py
