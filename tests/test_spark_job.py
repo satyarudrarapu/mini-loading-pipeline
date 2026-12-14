@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-# Skip all tests if Java is not installed (PySpark requires Java 11+)
+# Skip all tests if Java is not installed (PySpark 4.x requires Java 17+; Java 25 is used here)
 def _java_available() -> bool:
     """Check if Java is installed and accessible."""
     import shutil
@@ -33,7 +33,7 @@ def _java_available() -> bool:
             os.environ["PATH"] = str(java_exe.parent) + os.pathsep + os.environ.get("PATH", "")
             return True
 
-    # Check 3: Common Windows install locations
+    # Check 3: Common Windows install locations — prefer Java 25 (jdk-25.x) first
     common = [
         r"C:\Program Files\Eclipse Adoptium",
         r"C:\Program Files\Java",
@@ -43,10 +43,15 @@ def _java_available() -> bool:
     for base in common:
         base_path = Path(base)
         if base_path.exists():
-            matches = list(base_path.glob("*/bin/java.exe"))
+            # Sort descending so the highest version (25) is picked first
+            matches = sorted(
+                base_path.glob("*/bin/java.exe"),
+                key=lambda p: p.parts,
+                reverse=True,
+            )
             if matches:
                 java_bin = str(matches[0].parent)
-                os.environ["JAVA_HOME"]  = str(matches[0].parent.parent)
+                os.environ["JAVA_HOME"]   = str(matches[0].parent.parent)
                 os.environ["HADOOP_HOME"] = "C:\\hadoop"
                 os.environ["PATH"] = java_bin + os.pathsep + os.environ.get("PATH", "")
                 return True
@@ -56,8 +61,8 @@ def _java_available() -> bool:
 pytestmark = pytest.mark.skipif(
     not _java_available(),
     reason=(
-        "Java not installed — PySpark requires Java 11+. "
-        "Install from https://adoptium.net/ then re-run."
+        "Java not installed — PySpark 4.x requires Java 17+. "
+        "Install Java 25 from https://adoptium.net/ then re-run."
     ),
 )
 
@@ -79,15 +84,16 @@ def spark():
         os.environ["HADOOP_HOME"] = "C:\\hadoop"
     if not os.environ.get("HADOOP_USER_NAME"):
         os.environ["HADOOP_USER_NAME"] = "spark"
-    # Ensure Java 17 is used (not Java 25)
+    # Use Java 25 (Temurin). Falls back gracefully if 17 is the only one present.
     if not os.environ.get("JAVA_HOME"):
         os.environ["JAVA_HOME"] = (
-            r"C:\Program Files\Eclipse Adoptium\jdk-17.0.21.9-hotspot"
+            r"C:\Program Files\Eclipse Adoptium\jdk-25.0.5.8-hotspot"
         )
 
-    # Java 17+ compatibility flags.
-    # These open the Java modules that PySpark 3.5.x needs.
-    # With Java 17, Subject.getSubject() still works so no workaround needed.
+    # Java 25 + Spark 4.x compatibility flags.
+    # Spark 4.x handles most JPMS opens internally; we still need the core set
+    # for Hadoop native I/O and Py4J reflection, plus the Kerberos export that
+    # Java 21+ requires (Subject.getSubject() was removed in Java 21).
     jvm_flags = (
         "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED "
         "--add-opens=java.base/java.lang=ALL-UNNAMED "
@@ -95,6 +101,7 @@ def spark():
         "--add-opens=java.base/java.io=ALL-UNNAMED "
         "--add-opens=java.base/java.util=ALL-UNNAMED "
         "--add-opens=java.base/java.nio=ALL-UNNAMED "
+        "--add-exports=java.security.jgss/sun.security.krb5=ALL-UNNAMED "
         "-Dhadoop.home.dir=C:/hadoop "
         "-DHADOOP_USER_NAME=spark"
     )

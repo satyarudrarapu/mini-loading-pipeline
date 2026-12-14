@@ -91,7 +91,7 @@ def _is_job_running(key: tuple) -> bool:
     proc = _running_jobs[key]
     if proc.poll() is None:
         return True   # still running
-    # Job finished — remove from tracking
+    # Job finished â€” remove from tracking
     del _running_jobs[key]
     return False
 
@@ -175,7 +175,7 @@ def run() -> dict:
     # 3. Process each group
     for (table, data_date), receipt_handles in groups.items():
 
-        # F7 — do not start a second run if one is already running
+        # F7 â€” do not start a second run if one is already running
         if _is_job_running((table, data_date)):
             logger.info(json.dumps({
                 "event": "load_job_already_running",
@@ -199,7 +199,7 @@ def run() -> dict:
                 print("  [spark]", line)
 
         if exit_code == 0:
-            # Success — delete messages from queue
+            # Success â€” delete messages from queue
             _delete_messages(sqs, receipt_handles)
             logger.info(json.dumps({
                 "event": "load_job_completed",
@@ -209,7 +209,7 @@ def run() -> dict:
             }))
             processed += 1
         else:
-            # Failure — leave messages in queue, SQS will redeliver (N2)
+            # Failure â€” leave messages in queue, SQS will redeliver (N2)
             logger.error(json.dumps({
                 "event": "load_job_failed",
                 "table": table,

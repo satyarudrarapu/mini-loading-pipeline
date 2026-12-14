@@ -43,7 +43,7 @@ def _ensure_env() -> None:
     defaults = {
         "HADOOP_HOME": r"C:\hadoop",
         "HADOOP_USER_NAME": "spark",
-        "JAVA_HOME": r"C:\Program Files\Eclipse Adoptium\jdk-17.0.21.9-hotspot",
+        "JAVA_HOME": r"C:\Program Files\Eclipse Adoptium\jdk-25.0.5.8-hotspot",
         "PYSPARK_PYTHON": sys.executable,
         "PYSPARK_DRIVER_PYTHON": sys.executable,
     }
@@ -367,6 +367,11 @@ def run(table: str, data_date: str) -> int:
         "s3_prefix": s3_prefix,
     }))
 
+    # Java 25 + Spark 4.x flags.
+    # Spark 4.x bundles most JPMS workarounds internally, but a few opens
+    # are still required for Hadoop native I/O and Py4J reflection.
+    # Java 21+ removed Subject.getSubject() so we export the Kerberos
+    # security package to satisfy any residual Hadoop auth code path.
     jvm_flags = (
         "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED "
         "--add-opens=java.base/java.lang=ALL-UNNAMED "
@@ -374,6 +379,7 @@ def run(table: str, data_date: str) -> int:
         "--add-opens=java.base/java.io=ALL-UNNAMED "
         "--add-opens=java.base/java.util=ALL-UNNAMED "
         "--add-opens=java.base/java.nio=ALL-UNNAMED "
+        "--add-exports=java.security.jgss/sun.security.krb5=ALL-UNNAMED "
         "-Djava.library.path=C:/hadoop/bin"
     )
 

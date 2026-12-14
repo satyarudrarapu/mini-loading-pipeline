@@ -1,9 +1,6 @@
 """
 Tests for the load stage (F7, F8, N1).
 Run from the project root (USGS/):
-    .venv/Scripts/python.exe scripts/test_load.py --test-f7
-    .venv/Scripts/python.exe scripts/test_load.py --run-spark --table usgs.earthquakes --data-date 2026-11-12
-    .venv/Scripts/python.exe scripts/test_load.py --run-submitter
 """
 
 from __future__ import annotations
@@ -104,7 +101,6 @@ def test_f7() -> None:
 def run_spark(table: str, data_date: str) -> None:
     """
     Run the PySpark load job for one (table, data_date).
-
     """
     print(f"=== SPARK LOAD: {table} / {data_date} ===\n")
 
@@ -112,7 +108,7 @@ def run_spark(table: str, data_date: str) -> None:
     import subprocess
     java_check = subprocess.run(["java", "-version"], capture_output=True)
     if java_check.returncode != 0:
-        print("ERROR: Java not found. Install Java 11+ from https://adoptium.net/")
+        print("ERROR: Java not found. Install Java 25 from https://adoptium.net/")
         print("Then run this command again.")
         sys.exit(1)
 
@@ -120,7 +116,7 @@ def run_spark(table: str, data_date: str) -> None:
         from pipeline.load import spark_job
     except ImportError as e:
         print(f"ERROR: Could not import spark_job: {e}")
-        print("Run: .venv/Scripts/python.exe -m pip install pyspark==3.5.1")
+        print("Run: .venv/Scripts/python.exe -m pip install pyspark==4.3.0")
         sys.exit(1)
 
     print(f"Starting Spark job for {table} / {data_date}...")
