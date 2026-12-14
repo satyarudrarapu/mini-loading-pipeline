@@ -191,31 +191,40 @@ def test_load_dlq() -> None:
     message_id = resp["MessageId"]
     print(f"  Sent message ID: {message_id}")
 
-    # ── 5. Receive our message 5 times without deleting — triggers DLQ move ──
-    print("\n[5] Receiving our message 5 times without deleting...")
-    our_receipt = None
-    for attempt in range(1, 7):  # up to 6 attempts in case of empty polls
+    # ── 5. Receive our message 5 times and let visibility expire each time ────
+    # SQS only increments the redrive receive count when the visibility timeout
+    # EXPIRES without a delete — not when we set VisibilityTimeout=0.
+    # We use a 2-second visibility window so each receive expires quickly
+    # and SQS counts it as a genuine failed delivery toward maxReceiveCount=5.
+    print("\n[5] Receiving our message 5 times (letting visibility expire)...")
+    VISIBILITY = 2  # seconds — short enough to cycle fast, long enough for SQS to register
+
+    for attempt in range(1, 8):  # up to 7 attempts to allow for empty polls
         resp = sqs.receive_message(
             QueueUrl=load_queue_url,
             MaxNumberOfMessages=1,
-            WaitTimeSeconds=5,
+            WaitTimeSeconds=3,
             AttributeNames=["ApproximateReceiveCount"],
-            MessageAttributeNames=["All"],
-            VisibilityTimeout=0,  # return to queue immediately after receive
+            VisibilityTimeout=VISIBILITY,  # let it expire — SQS counts this as a failed receive
         )
         messages = resp.get("Messages", [])
         if not messages:
-            print(f"  Attempt {attempt}: no message visible yet — retrying")
-            time.sleep(2)
+            print(f"  Attempt {attempt}: no message visible yet — waiting {VISIBILITY + 1}s")
+            time.sleep(VISIBILITY + 1)
             continue
+
         msg = messages[0]
-        receive_count = msg["Attributes"].get("ApproximateReceiveCount", "?")
-        our_receipt = msg["ReceiptHandle"]
+        receive_count = int(msg["Attributes"].get("ApproximateReceiveCount", "0"))
         print(f"  Attempt {attempt}: received (ApproximateReceiveCount={receive_count})")
-        time.sleep(2)
-        if int(receive_count) >= 5:
-            print("  Reached 5 receives — SQS will move to DLQ")
+
+        if receive_count >= 5:
+            print("  Reached 5 receives — waiting for SQS to move to DLQ")
+            # Do NOT delete — let this last one expire too so SQS triggers the redrive
+            time.sleep(VISIBILITY + 2)
             break
+
+        # Wait for visibility to expire before next receive
+        time.sleep(VISIBILITY + 1)
 
     # ── 6. Wait for SQS to move the message to the DLQ ───────────────────────
     print("\n[6] Waiting for SQS to move message to load DLQ (up to 60s)...")
