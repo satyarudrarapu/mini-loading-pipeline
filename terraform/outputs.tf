@@ -31,6 +31,11 @@ output "sqs_load_queue_url" {
   value       = aws_sqs_queue.load.url
 }
 
+output "sqs_load_dlq_url" {
+  description = "Load DLQ URL — set as SQS_LOAD_DLQ_URL env var."
+  value       = aws_sqs_queue.load_dlq.url
+}
+
 output "ingest_task_definition_arn" {
   description = "Ingest ECS task definition ARN."
   value       = aws_ecs_task_definition.ingest.arn
@@ -46,7 +51,12 @@ output "eventbridge_schedule_arn" {
   value       = aws_scheduler_schedule.ingest.arn
 }
 
-output "dlq_alarm_name" {
-  description = "CloudWatch DLQ alarm name."
+output "sort_dlq_alarm_name" {
+  description = "CloudWatch sort DLQ alarm name."
   value       = aws_cloudwatch_metric_alarm.sort_dlq.alarm_name
+}
+
+output "load_dlq_alarm_name" {
+  description = "CloudWatch load DLQ alarm name."
+  value       = aws_cloudwatch_metric_alarm.load_dlq.alarm_name
 }

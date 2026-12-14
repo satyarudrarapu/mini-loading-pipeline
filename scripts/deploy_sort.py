@@ -91,12 +91,40 @@ def create_sqs_queues() -> tuple[str, str, str]:
         load_queue_url = resp["QueueUrl"]
         print(f"  Load queue exists: {load_queue_url}")
     except sqs.exceptions.QueueDoesNotExist:
+        # Create load DLQ first
+        load_dlq_name = "mini-loading-pipeline-load-dlq"
+        try:
+            resp = sqs.get_queue_url(QueueName=load_dlq_name)
+            load_dlq_url = resp["QueueUrl"]
+            print(f"  Load DLQ exists: {load_dlq_url}")
+        except sqs.exceptions.QueueDoesNotExist:
+            resp = sqs.create_queue(
+                QueueName=load_dlq_name,
+                Attributes={
+                    "MessageRetentionPeriod": str(14 * 24 * 3600),
+                    "VisibilityTimeout": "300",
+                },
+            )
+            load_dlq_url = resp["QueueUrl"]
+            print(f"  Load DLQ created: {load_dlq_url}")
+            time.sleep(2)
+
+        load_dlq_attrs = sqs.get_queue_attributes(
+            QueueUrl=load_dlq_url,
+            AttributeNames=["QueueArn"],
+        )
+        load_dlq_arn = load_dlq_attrs["Attributes"]["QueueArn"]
+
         resp = sqs.create_queue(
             QueueName=LOAD_QUEUE_NAME,
             Attributes={
-                "VisibilityTimeout": "300",   
+                "VisibilityTimeout": "300",
                 "MessageRetentionPeriod": str(14 * 24 * 3600),
                 "ReceiveMessageWaitTimeSeconds": "20",
+                "RedrivePolicy": json.dumps({
+                    "maxReceiveCount": "5",
+                    "deadLetterTargetArn": load_dlq_arn,
+                }),
             },
         )
         load_queue_url = resp["QueueUrl"]
@@ -305,32 +333,40 @@ def store_sort_config(
 
 def create_dlq_alarm() -> None:
    
-    print("\n[8] CloudWatch DLQ alarm (N2)")
+    print("\n[8] CloudWatch DLQ alarms (N2)")
     cw = c("cloudwatch")
-    alarm_name = "mini-loading-pipeline-sort-dlq-alarm"
 
-    try:
-        cw.put_metric_alarm(
-            AlarmName=alarm_name,
-            AlarmDescription=(
-                "Fires when the sort DLQ holds a message (N2 — fail loud). "
-                "Check /ecs/mini-loading-pipeline-sort CloudWatch logs."
-            ),
-            MetricName="ApproximateNumberOfMessagesVisible",
-            Namespace="AWS/SQS",
-            Statistic="Sum",
-            Dimensions=[
-                {"Name": "QueueName", "Value": SORT_DLQ_NAME},
-            ],
-            Period=60,
-            EvaluationPeriods=1,
-            Threshold=1,
-            ComparisonOperator="GreaterThanOrEqualToThreshold",
-            TreatMissingData="notBreaching",
-        )
-        print(f"  Alarm created: {alarm_name}")
-    except Exception as e:
-        print(f"  Warning: could not create alarm: {e}")
+    for alarm_name, queue_name, description in [
+        (
+            "mini-loading-pipeline-sort-dlq-alarm",
+            SORT_DLQ_NAME,
+            "Fires when the sort DLQ holds a message (N2 — fail loud). "
+            "Check /ecs/mini-loading-pipeline-sort CloudWatch logs.",
+        ),
+        (
+            "mini-loading-pipeline-load-dlq-alarm",
+            "mini-loading-pipeline-load-dlq",
+            "Fires when the load DLQ holds a message (N2 — fail loud). "
+            "Check Spark job logs for the failing (table, date) group.",
+        ),
+    ]:
+        try:
+            cw.put_metric_alarm(
+                AlarmName=alarm_name,
+                AlarmDescription=description,
+                MetricName="ApproximateNumberOfMessagesVisible",
+                Namespace="AWS/SQS",
+                Statistic="Sum",
+                Dimensions=[{"Name": "QueueName", "Value": queue_name}],
+                Period=60,
+                EvaluationPeriods=1,
+                Threshold=1,
+                ComparisonOperator="GreaterThanOrEqualToThreshold",
+                TreatMissingData="notBreaching",
+            )
+            print(f"  Alarm created: {alarm_name}")
+        except Exception as e:
+            print(f"  Warning: could not create alarm {alarm_name}: {e}")
 
 
 

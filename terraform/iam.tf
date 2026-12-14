@@ -80,6 +80,17 @@ resource "aws_iam_role_policy" "ecs_task_sqs" {
           "sqs:GetQueueAttributes",
         ]
         Resource = aws_sqs_queue.load.arn
+      },
+      {
+        Sid    = "LoadDLQReceive"
+        Effect = "Allow"
+        Action = [
+          "sqs:ReceiveMessage",
+          "sqs:DeleteMessage",
+          "sqs:ChangeMessageVisibility",
+          "sqs:GetQueueAttributes",
+        ]
+        Resource = aws_sqs_queue.load_dlq.arn
       }
     ]
   })

@@ -85,6 +85,9 @@ SQS_SORT_DLQ_URL: str = os.environ.get("SQS_SORT_DLQ_URL", "")
 # Load queue receives one message per sorted object (F6).
 SQS_LOAD_QUEUE_URL: str = os.environ.get("SQS_LOAD_QUEUE_URL", "")
 
+# Load DLQ receives messages that failed 5 times in the load queue.
+SQS_LOAD_DLQ_URL: str = os.environ.get("SQS_LOAD_DLQ_URL", "")
+
 # ECS task definition for the sort worker container.
 ECS_SORT_TASK_DEF: str = os.environ.get(
     "ECS_SORT_TASK_DEF",
