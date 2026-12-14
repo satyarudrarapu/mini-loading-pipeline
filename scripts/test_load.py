@@ -130,6 +130,24 @@ def test_load_dlq() -> None:
         print("SKIP: SQS_LOAD_DLQ_URL not set — run . scripts\\tf_env.ps1 first")
         sys.exit(1)
 
+    # ── 0. Clean slate — purge both queues before starting ───────────────────
+    print("[0] Purging load queue and load DLQ for a clean test...")
+    try:
+        sqs.purge_queue(QueueUrl=load_queue_url)
+        print("  Load queue purged.")
+    except sqs.exceptions.PurgeQueueInProgress:
+        print("  Load queue purge already in progress — waiting 5s...")
+        time.sleep(5)
+    try:
+        sqs.purge_queue(QueueUrl=load_dlq_url)
+        print("  Load DLQ purged.")
+    except sqs.exceptions.PurgeQueueInProgress:
+        print("  Load DLQ purge already in progress — waiting 5s...")
+        time.sleep(5)
+    # SQS requires 60s between purge calls on the same queue
+    print("  Waiting 10s for purge to settle...")
+    time.sleep(10)
+
     # ── 1. Verify redrive policy on load queue ────────────────────────────────
     print("[1] Checking load queue redrive policy...")
     attrs = sqs.get_queue_attributes(
@@ -173,28 +191,36 @@ def test_load_dlq() -> None:
     message_id = resp["MessageId"]
     print(f"  Sent message ID: {message_id}")
 
-    # ── 5. Receive it 5 times without deleting — SQS moves it to DLQ ─────────
-    print("\n[5] Receiving message 5 times without deleting...")
-    for attempt in range(1, 6):
+    # ── 5. Receive our message 5 times without deleting — triggers DLQ move ──
+    print("\n[5] Receiving our message 5 times without deleting...")
+    our_receipt = None
+    for attempt in range(1, 7):  # up to 6 attempts in case of empty polls
         resp = sqs.receive_message(
             QueueUrl=load_queue_url,
             MaxNumberOfMessages=1,
-            WaitTimeSeconds=3,
+            WaitTimeSeconds=5,
             AttributeNames=["ApproximateReceiveCount"],
-            VisibilityTimeout=0,  # return to queue immediately
+            MessageAttributeNames=["All"],
+            VisibilityTimeout=0,  # return to queue immediately after receive
         )
         messages = resp.get("Messages", [])
-        if messages:
-            receive_count = messages[0]["Attributes"].get("ApproximateReceiveCount", "?")
-            print(f"  Attempt {attempt}: received (ApproximateReceiveCount={receive_count})")
-        else:
-            print(f"  Attempt {attempt}: no message yet — waiting 3s")
-        time.sleep(3)
+        if not messages:
+            print(f"  Attempt {attempt}: no message visible yet — retrying")
+            time.sleep(2)
+            continue
+        msg = messages[0]
+        receive_count = msg["Attributes"].get("ApproximateReceiveCount", "?")
+        our_receipt = msg["ReceiptHandle"]
+        print(f"  Attempt {attempt}: received (ApproximateReceiveCount={receive_count})")
+        time.sleep(2)
+        if int(receive_count) >= 5:
+            print("  Reached 5 receives — SQS will move to DLQ")
+            break
 
     # ── 6. Wait for SQS to move the message to the DLQ ───────────────────────
-    print("\n[6] Waiting for SQS to move message to load DLQ (up to 30s)...")
+    print("\n[6] Waiting for SQS to move message to load DLQ (up to 60s)...")
     dlq_message_count = 0
-    for _ in range(10):
+    for _ in range(20):
         time.sleep(3)
         a = sqs.get_queue_attributes(
             QueueUrl=load_dlq_url,
