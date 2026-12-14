@@ -6,15 +6,17 @@ A four-stage data pipeline that pulls USGS earthquake data into Snowflake.
 EventBridge Scheduler (15 min)
   → ECS Fargate ingest  → S3 raw/
   → S3 event notification
-  → SQS sort queue
+  → SQS sort queue      → SQS sort DLQ
   → ECS Fargate sort    → S3 sorted/
-  → SQS load queue
+  → SQS load queue      → SQS load DLQ
   → PySpark local       → Snowflake
 ```
 
-**changes applied:**
+**Senior's changes applied:**
 - ECS Fargate for ingest and sort (not Lambda)
 - PySpark local mode for load (not EMR — not available on Free Tier)
+- Terraform 1.17.3 for all infrastructure (destroy-ready for Milestone 6)
+- Load DLQ added alongside sort DLQ
 
 ---
 
@@ -22,21 +24,19 @@ EventBridge Scheduler (15 min)
 
 | Tool | Version | Purpose |
 |------|---------|---------|
-| Python | 3.12 | Pipeline code |
-| Java | 17 (Eclipse Temurin) | PySpark |
+| Python | 3.14 | Pipeline code |
+| Java | 25 (Eclipse Temurin) | PySpark JVM |
 | Docker Desktop | Any | Build ECS images |
 | AWS CLI | 2.x | Deploy and authenticate |
+| Terraform | 1.17.3 | Infrastructure as code |
 | Git | Any | Version control |
 
-**Environment variables for every Spark session:**
-```powershell
-$env:JAVA_HOME             = "C:\Program Files\Eclipse Adoptium\jdk-17.0.21.9-hotspot"
-$env:HADOOP_HOME           = "C:\hadoop"
-$env:HADOOP_USER_NAME      = "spark"
-$env:PYSPARK_PYTHON        = "$PWD\.venv\Scripts\python.exe"
-$env:PYSPARK_DRIVER_PYTHON = "$PWD\.venv\Scripts\python.exe"
-$env:Path                  = "$env:JAVA_HOME\bin;$env:HADOOP_HOME\bin;$env:Path"
+**Hadoop winutils (Windows only):**
 ```
+C:\hadoop\bin\winutils.exe
+C:\hadoop\bin\hadoop.dll
+```
+Download from: https://github.com/cdarlint/winutils/tree/master/hadoop-3.3.5/bin
 
 ---
 
@@ -44,7 +44,7 @@ $env:Path                  = "$env:JAVA_HOME\bin;$env:HADOOP_HOME\bin;$env:Path"
 
 ```powershell
 # 1. Clone and enter the project
-git clone https://github.com/<your-username>/USGS.git
+git clone https://github.com/satyarudrarapu/mini-loading-pipeline.git
 cd USGS
 
 # 2. Create virtual environment and install dependencies
@@ -54,48 +54,44 @@ python -m venv .venv
 # 3. Log in to AWS
 & "C:\Users\savenlaptop-45\AppData\Local\Programs\Amazon\AWSCLIV2\aws.exe" login
 
-# 4. Deploy ingest stage (ECS + EventBridge)
-.venv\Scripts\python.exe scripts\deploy.py
+# 4. Deploy all infrastructure with Terraform
+. scripts\tf_env.ps1        # loads credentials + moves to terraform/
+terraform init
+terraform apply
 
-# 5. Deploy sort stage (SQS + ECS + S3 notification + DLQ alarm)
-.venv\Scripts\python.exe scripts\deploy_sort.py
-
-# 6. Run backfill (downloads historical data to S3)
+# 5. Run backfill (downloads historical data to S3)
+cd ..
 .venv\Scripts\python.exe scripts\run_backfill.py --start 2026-11-01 --end 2026-11-07
 ```
 
 ---
 
-## AWS login
+## AWS session and Terraform setup
 
-Run this once per session. Your session expires after 12 hours.
+Run this once per terminal session. Sessions expire after 12 hours.
 
 ```powershell
-& "C:\Users\savenlaptop-45\AppData\Local\Programs\Amazon\AWSCLIV2\aws.exe" login
+# From the project root — loads credentials AND moves into terraform/
+. scripts\tf_env.ps1
 ```
 
-A browser opens. Sign in with Google. When the terminal shows **"Updated profile default"**, you are ready.
-
-**Verify it worked:**
+Then run any Terraform command:
 ```powershell
-& "C:\Users\savenlaptop-45\AppData\Local\Programs\Amazon\AWSCLIV2\aws.exe" sts get-caller-identity
+terraform plan
+terraform apply
+# terraform destroy   ← only after demo, when senior says go
 ```
-
-You do not need to do anything else. Every script calls `scripts/load_creds.py` automatically, which loads credentials into the process before making any boto3 call. Works in any terminal — VS Code or PowerShell.
 
 ---
 
 ## Run the tests
 
 ```powershell
-# All 37 unit tests (no AWS needed for sort rules + Spark schema tests)
+# All 38 unit tests (no AWS needed)
 .venv\Scripts\python.exe -m pytest tests/ -v
 
 # F1 ingest worker (local)
 .venv\Scripts\python.exe scripts\test_ingest.py --worker
-
-# F1 ingest worker (ECS invoke)
-.venv\Scripts\python.exe scripts\test_ingest.py --invoke
 
 # F2 backfill + N1 idempotency
 .venv\Scripts\python.exe scripts\run_backfill.py --start 2026-11-01 --end 2026-11-07
@@ -125,65 +121,63 @@ You do not need to do anything else. Every script calls `scripts/load_creds.py` 
 # Log in first
 & "C:\Users\savenlaptop-45\AppData\Local\Programs\Amazon\AWSCLIV2\aws.exe" login
 
-# Deploy ingest (ECS + EventBridge)
-.venv\Scripts\python.exe scripts\deploy.py
+# Load credentials and move to terraform folder
+. scripts\tf_env.ps1
 
-# Deploy sort (SQS + ECS + S3 notification + DLQ alarm)
-.venv\Scripts\python.exe scripts\deploy_sort.py
+# Deploy / update all infrastructure
+terraform apply
 ```
-
-Deploy is idempotent — safe to run again if something changes.
 
 ---
 
 ### How to re-load one date
 
-Use this when a date in Snowflake has wrong data or needs to be refreshed.
 The job deletes existing rows for that date before inserting (N1 — idempotent).
 
 ```powershell
-# Set Spark environment variables first (see Prerequisites above), then:
 .venv\Scripts\python.exe scripts\test_load.py --run-spark --data-date 2026-11-01
 ```
-
-Replace `2026-11-01` with any date that has sorted files in S3.
-
-After the job completes, the load-queue messages for that date are deleted automatically.
 
 ---
 
 ### How to load all dates from the queue
 
 ```powershell
-# Set Spark environment variables first, then:
 .venv\Scripts\python.exe scripts\test_load.py --run-submitter
 ```
 
-This drains the SQS load queue, groups messages by `(table, data_date)`,
-and runs one Spark job per group. Each group's messages are deleted on success.
-
 ---
 
-### How to empty the DLQ
+### How to empty the sort DLQ
 
 The sort DLQ holds messages that failed sort 5 times in a row (F5).
 Check what failed before purging.
 
-**Check what is in the DLQ:**
 ```powershell
+# Check what is in the sort DLQ
 & "C:\Users\savenlaptop-45\AppData\Local\Programs\Amazon\AWSCLIV2\aws.exe" sqs receive-message `
   --queue-url https://sqs.ap-southeast-2.amazonaws.com/106217160836/mini-loading-pipeline-sort-dlq `
   --max-number-of-messages 10 `
   --query "Messages[].Body" --output text
-```
 
-**If the messages are from a known test (e.g. `raw/unknown/x.txt`) or already fixed, purge:**
-```powershell
+# Purge if messages are from known tests or already fixed
 & "C:\Users\savenlaptop-45\AppData\Local\Programs\Amazon\AWSCLIV2\aws.exe" sqs purge-queue `
   --queue-url https://sqs.ap-southeast-2.amazonaws.com/106217160836/mini-loading-pipeline-sort-dlq
 ```
 
-After purging, the CloudWatch DLQ alarm returns to OK state within a few minutes.
+### How to empty the load DLQ
+
+```powershell
+# Check what is in the load DLQ
+& "C:\Users\savenlaptop-45\AppData\Local\Programs\Amazon\AWSCLIV2\aws.exe" sqs receive-message `
+  --queue-url https://sqs.ap-southeast-2.amazonaws.com/106217160836/mini-loading-pipeline-load-dlq `
+  --max-number-of-messages 10 `
+  --query "Messages[].Body" --output text
+
+# Purge if the Spark failure is fixed
+& "C:\Users\savenlaptop-45\AppData\Local\Programs\Amazon\AWSCLIV2\aws.exe" sqs purge-queue `
+  --queue-url https://sqs.ap-southeast-2.amazonaws.com/106217160836/mini-loading-pipeline-load-dlq
+```
 
 ---
 
@@ -193,52 +187,26 @@ After purging, the CloudWatch DLQ alarm returns to OK state within a few minutes
 .venv\Scripts\python.exe scripts\reconcile.py
 ```
 
-Prints any raw S3 objects that have no `sorted=true` tag and no matching DLQ message.
-Expected output on a healthy day: `N3 PASS — 0 missing objects.`
+Expected output on a healthy day: `N3 PASSED: no silent loss detected.`
 
 ---
 
 ### How to stop the pipeline (save costs)
 
-```powershell
-# Disable EventBridge Scheduler (stops new ingest runs)
-& "C:\Users\savenlaptop-45\AppData\Local\Programs\Amazon\AWSCLIV2\aws.exe" scheduler update-schedule `
-  --name mini-loading-pipeline-ingest-schedule `
-  --state DISABLED `
-  --schedule-expression "rate(15 minutes)" `
-  --flexible-time-window Mode=OFF `
-  --target file://C:\Users\savenlaptop-45\AppData\Local\Temp\sched_target.json
-```
-
-Or disable in the AWS Console: EventBridge → Schedules → `mini-loading-pipeline-ingest-schedule` → Edit → Disabled.
-
-The sort worker on ECS stops automatically when the queue is empty (Fargate tasks exit when the process exits).
-
----
-
-### How to restart the pipeline
-
-```powershell
-# Enable EventBridge Scheduler
-& "C:\Users\savenlaptop-45\AppData\Local\Programs\Amazon\AWSCLIV2\aws.exe" scheduler update-schedule `
-  --name mini-loading-pipeline-ingest-schedule `
-  --state ENABLED `
-  --schedule-expression "rate(15 minutes)" `
-  --flexible-time-window Mode=OFF `
-  --target file://C:\Users\savenlaptop-45\AppData\Local\Temp\sched_target.json
-```
-
-Or enable in the AWS Console: EventBridge → Schedules → `mini-loading-pipeline-ingest-schedule` → Edit → Enabled.
+Disable EventBridge Scheduler in the AWS Console:
+EventBridge → Schedules → `mini-loading-pipeline-ingest-schedule` → Edit → Disabled.
 
 ---
 
 ## AWS resources
 
 All resources are in `ap-southeast-2` (Sydney).
+All resources are managed by Terraform (`terraform/`).
 
 | Resource | Name |
 |----------|------|
 | S3 bucket | `mini-loading-pipeline-bucket` |
+| ECR repo | `mini-loading-pipeline-ingest` |
 | ECS cluster | `mini-loading-pipeline-cluster` |
 | ECS ingest task def | `mini-loading-pipeline-ingest-task` |
 | ECS sort task def | `mini-loading-pipeline-sort-task` |
@@ -246,26 +214,10 @@ All resources are in `ap-southeast-2` (Sydney).
 | SQS sort queue | `mini-loading-pipeline-sort` |
 | SQS sort DLQ | `mini-loading-pipeline-sort-dlq` |
 | SQS load queue | `mini-loading-pipeline-load` |
-| CloudWatch alarm | `mini-loading-pipeline-sort-dlq-alarm` |
+| SQS load DLQ | `mini-loading-pipeline-load-dlq` |
+| CW alarm (sort) | `mini-loading-pipeline-sort-dlq-alarm` |
+| CW alarm (load) | `mini-loading-pipeline-load-dlq-alarm` |
 | Secrets Manager | `mini-loading-pipeline/snowflake` |
-
-The Snowflake secret stores key-pair authentication credentials (no password):
-```json
-{
-  "account":     "PNIBBYQ-SUB89791",
-  "user":        "SATYARUDRARAPU",
-  "private_key": "-----BEGIN PRIVATE KEY-----\n...",
-  "database":    "USGS",
-  "schema":      "usgs",
-  "warehouse":   "COMPUTE_WH",
-  "role":        "ACCOUNTADMIN"
-}
-```
-
-The matching RSA public key is registered on the Snowflake user:
-```sql
-ALTER USER SATYARUDRARAPU SET RSA_PUBLIC_KEY='<public_key_b64>';
-```
 
 ---
 
@@ -278,7 +230,6 @@ ALTER USER SATYARUDRARAPU SET RSA_PUBLIC_KEY='<public_key_b64>';
 | Table | `USGS.usgs.earthquakes` | All rows, one per feature per file |
 | View | `USGS.usgs.earthquakes_latest` | One row per event id (latest `updated`) |
 
-**View the data:**
 ```sql
 USE DATABASE USGS;
 USE SCHEMA usgs;
@@ -292,7 +243,7 @@ GROUP BY data_date ORDER BY data_date;
 SELECT COUNT(*) AS total, COUNT(DISTINCT id) AS distinct_ids
 FROM earthquakes_latest;
 
--- Latest 10 earthquakes by magnitude
+-- Top 10 earthquakes by magnitude
 SELECT id, mag, place, time_utc, status
 FROM earthquakes_latest
 ORDER BY mag DESC LIMIT 10;
@@ -304,8 +255,8 @@ ORDER BY mag DESC LIMIT 10;
 
 ```
 USGS/
-├── Dockerfile                        # ECS container image
-├── requirements.txt                  # Python dependencies
+├── Dockerfile                        # ECS container image (python:3.14-slim)
+├── requirements.txt                  # Python 3.14 dependencies
 ├── pipeline/
 │   ├── settings.py                   # All config in one place (N5)
 │   ├── ingest/
@@ -319,18 +270,29 @@ USGS/
 │       ├── submitter.py              # Load queue submitter (F7)
 │       └── snowflake_view.sql        # View DDL (F9)
 ├── scripts/
-│   ├── load_creds.py                 # AWS credential loader (all scripts)
-│   ├── deploy.py                     # Deploy ingest stage
-│   ├── deploy_sort.py                # Deploy sort stage
+│   ├── load_creds.py                 # AWS credential loader
+│   ├── deploy.py                     # Deploy ingest stage (Python fallback)
+│   ├── deploy_sort.py                # Deploy sort stage (Python fallback)
 │   ├── run_backfill.py               # Run historical backfill
 │   ├── test_ingest.py                # Test ingest (F1, F2)
 │   ├── test_sort.py                  # Test sort (F3-F6, N3)
 │   ├── test_load.py                  # Test load (F7, F8)
 │   ├── reconcile.py                  # No-silent-loss check (N3)
-│   └── verify_spark.py               # Spark environment check
+│   └── tf_env.ps1                    # Terraform + AWS session setup
+├── terraform/                        # All infrastructure as code
+│   ├── main.tf                       # Provider config
+│   ├── variables.tf                  # Config values
+│   ├── s3.tf                         # S3 bucket + notification
+│   ├── sqs.tf                        # Sort + load queues + DLQs
+│   ├── ecr.tf                        # ECR repository
+│   ├── ecs.tf                        # ECS cluster + task definitions
+│   ├── iam.tf                        # IAM roles + policies
+│   ├── eventbridge.tf                # EventBridge schedule
+│   ├── cloudwatch.tf                 # DLQ alarms (N2)
+│   └── outputs.tf                    # Queue URLs + ARNs
 ├── tests/
 │   ├── test_sort_rules.py            # Sort rule unit tests (21 tests)
-│   ├── test_spark_job.py             # Spark schema unit tests (16 tests)
+│   ├── test_spark_job.py             # Spark schema unit tests (17 tests)
 │   └── fixtures/
 │       └── sample.geojson            # 3-feature test fixture
 └── docs/
@@ -345,18 +307,18 @@ USGS/
 |----|-------------|------|
 | F1 | Ingest every 15 min to S3 raw/ | `pipeline/ingest/worker.py` |
 | F2 | Backfill historical data | `pipeline/ingest/backfill.py` |
-| F3 | S3 event notification to sort queue | `scripts/deploy_sort.py` |
+| F3 | S3 event notification to sort queue | `terraform/s3.tf` |
 | F4 | Sort worker: raw/ → sorted/, tag sorted=true | `pipeline/sort/worker.py` |
-| F5 | Unmatched files go to DLQ after 5 receives | `pipeline/sort/worker.py` |
+| F5 | Unmatched files go to sort DLQ after 5 receives | `terraform/sqs.tf` |
 | F6 | Sort worker sends table+date to load queue | `pipeline/sort/worker.py` |
 | F7 | Load submitter: one job per group, no duplicates | `pipeline/load/submitter.py` |
 | F8 | Spark: explicit schema, one row/feature, __metadata__ | `pipeline/load/spark_job.py` |
 | F9 | Snowflake view: one row per id, epoch → TIMESTAMP_NTZ | `pipeline/load/snowflake_view.sql` |
 | F10 | JSON log: file_ingested, object_sorted, rows_loaded | all three workers |
-| N1 | Idempotent: re-run changes nothing | spark_job DELETE before insert |
-| N2 | Fail loud: failed messages go to DLQ, alarm fires | `scripts/deploy_sort.py` |
+| N1 | Idempotent: re-run changes nothing | `spark_job.py` DELETE before insert |
+| N2 | Fail loud: DLQ alarms fire on failure | `terraform/cloudwatch.tf` |
 | N3 | No silent loss: reconcile script | `scripts/reconcile.py` |
 | N4 | No transform in load: vendor fields as-is | `pipeline/load/spark_job.py` |
 | N5 | Config not literals: one settings module | `pipeline/settings.py` |
-| N6 | Unit tests: sort rules + Spark parse | `tests/` |
+| N6 | Unit tests: sort rules + Spark parse | `tests/` (38 tests) |
 | N7 | UTC everywhere: epoch ms in table, TIMESTAMP_NTZ in view | all stages |
