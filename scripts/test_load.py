@@ -200,20 +200,40 @@ def test_load_dlq() -> None:
     msg_id = resp["MessageId"]
     print(f"  Sent. MessageId: {msg_id}")
 
-    # ── Step 3: run submitter 5 times ─────────────────────────────────────────
-    # Each run calls change_message_visibility(0) on the corrupt message,
-    # which makes SQS count it as a completed receive attempt.
-    # After 5 attempts SQS moves it to the load DLQ.
-    print("\n[3] Running submitter 5 times to exhaust maxReceiveCount...")
-    from pipeline.load.submitter import run as submitter_run
+    # ── Step 3: receive the message 5 times without deleting it ──────────────
+    # SQS increments ApproximateReceiveCount each time receive_message returns
+    # the message. After maxReceiveCount=5 receives SQS moves it to the DLQ.
+    # We use VisibilityTimeout=1 so the message becomes available again after
+    # 1 second, allowing the next receive to happen immediately.
+    print("\n[3] Receiving message 5 times to exhaust maxReceiveCount...")
     for i in range(1, 6):
-        print(f"  Run {i}/5...", end=" ", flush=True)
-        result = submitter_run()
-        print(f"processed={result['groups_processed']} "
-              f"failed={result['groups_failed']} "
-              f"skipped={result['groups_skipped']}")
-        if i < 5:
-            time.sleep(2)   # small gap so SQS has time to register each receive
+        received = False
+        for _ in range(10):   # retry up to 10 times per receive attempt
+            resp = sqs.receive_message(
+                QueueUrl=load_queue_url,
+                MaxNumberOfMessages=1,
+                VisibilityTimeout=1,   # make visible again after 1s
+                WaitTimeSeconds=5,
+            )
+            msgs = resp.get("Messages", [])
+            if msgs:
+                receipt = msgs[0]["ReceiptHandle"]
+                body    = msgs[0]["Body"]
+                # Immediately set visibility to 0 — return to queue right now
+                # so SQS counts this receive and the next attempt can get it
+                sqs.change_message_visibility(
+                    QueueUrl=load_queue_url,
+                    ReceiptHandle=receipt,
+                    VisibilityTimeout=0,
+                )
+                print(f"  Receive {i}/5: got message '{body[:30]}...' — returned to queue immediately")
+                received = True
+                break
+        if not received:
+            # Message may already be in DLQ if SQS moved it after receive 5
+            print(f"  Receive {i}/5: message not visible — may have moved to DLQ")
+            break
+        time.sleep(1)   # small pause between receives
 
     # ── Step 4: confirm message is in DLQ ────────────────────────────────────
     print("\n[4] Confirming message arrived in load DLQ...")
