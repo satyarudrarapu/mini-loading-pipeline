@@ -61,7 +61,7 @@ def _ensure_env() -> None:
 # SQS load-queue cleanup
 
 def _delete_load_queue_messages(table: str, data_date: str) -> None:
-    
+
     from pipeline import settings
 
     queue_url = settings.SQS_LOAD_QUEUE_URL
@@ -73,30 +73,45 @@ def _delete_load_queue_messages(table: str, data_date: str) -> None:
 
     deleted = 0
     empty_polls = 0
+    # Track message IDs we have already returned so the loop does not keep
+    # re-receiving the same non-matching messages and incrementing their
+    # receive count toward the DLQ threshold.
+    already_returned: set = set()
 
     while empty_polls < 3:
         resp = sqs.receive_message(
-            QueueUrl = queue_url,
-            MaxNumberOfMessages = 10,
-            WaitTimeSeconds = 3,
+            QueueUrl=queue_url,
+            MaxNumberOfMessages=10,
+            WaitTimeSeconds=3,
         )
         messages = resp.get("Messages", [])
         if not messages:
             empty_polls += 1
             continue
+
+        # Filter out messages we have already returned this scan
+        new_messages = [
+            m for m in messages
+            if m["MessageId"] not in already_returned
+        ]
+        if not new_messages:
+            # Every message received was one we already processed — queue is drained
+            empty_polls += 1
+            continue
+
         empty_polls = 0
 
         to_delete = []
         to_return = []
-        for msg in messages:
+        for msg in new_messages:
             try:
                 body = pyjson.loads(msg["Body"])
                 if body.get("table") == table and body.get("data_date") == data_date:
                     to_delete.append(msg["ReceiptHandle"])
                 else:
-                    to_return.append(msg["ReceiptHandle"])
+                    to_return.append((msg["MessageId"], msg["ReceiptHandle"]))
             except Exception:
-                to_return.append(msg["ReceiptHandle"])
+                to_return.append((msg["MessageId"], msg["ReceiptHandle"]))
 
         if to_delete:
             entries = [
@@ -106,7 +121,8 @@ def _delete_load_queue_messages(table: str, data_date: str) -> None:
             sqs.delete_message_batch(QueueUrl=queue_url, Entries=entries)
             deleted += len(to_delete)
 
-        for rh in to_return:
+        for msg_id, rh in to_return:
+            already_returned.add(msg_id)
             sqs.change_message_visibility(
                 QueueUrl=queue_url,
                 ReceiptHandle=rh,
